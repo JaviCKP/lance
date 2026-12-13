@@ -1346,6 +1346,25 @@ public class Dataset implements Closeable {
   private native Version nativeGetVersion();
 
   /**
+   * Gets the table UUID from the opened snapshot without accessing storage. Versions and branches
+   * share a UUID. Independent clones have their own UUID.
+   *
+   * <pre>{@code
+   * Optional<UUID> tableUuid = dataset.getUuid();
+   * }</pre>
+   *
+   * @return the table UUID, or empty for older tables without one
+   */
+  public Optional<UUID> getUuid() {
+    try (LockManager.ReadLock readLock = lockManager.acquireReadLock()) {
+      Preconditions.checkArgument(nativeDatasetHandle != 0, "Dataset is closed");
+      return Optional.ofNullable(nativeGetUuid());
+    }
+  }
+
+  private native UUID nativeGetUuid();
+
+  /**
    * Get the version history of the dataset.
    *
    * @return the version history of the dataset

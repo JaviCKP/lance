@@ -106,6 +106,9 @@ async fn local_initial_transaction_retry(
     );
     assert_eq!(attached_manifest_count(directory.path()), 1);
     let reopened = read_winner(uri, 1, &[11]).await;
+    let table_uuid = winner.manifest().table_uuid.unwrap();
+    assert_eq!(retry.manifest().table_uuid, Some(table_uuid));
+    assert_eq!(reopened.manifest().table_uuid, Some(table_uuid));
     assert_eq!(reopened.manifest().transaction_section.is_none(), spilled);
     assert_eq!(
         reopened.read_transaction().await.unwrap().unwrap().uuid,

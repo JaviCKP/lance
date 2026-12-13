@@ -1947,7 +1947,10 @@ async fn test_write_manifest(
         "stable" | "next"
     ));
     assert_eq!(manifest.reader_feature_flags, 0);
-    assert_eq!(manifest.writer_feature_flags, 0);
+    assert_eq!(
+        manifest.writer_feature_flags,
+        feature_flags::FLAG_TABLE_UUID
+    );
 
     // Create one with deletions
     dataset.delete("i < 10").await.unwrap();
@@ -1972,7 +1975,7 @@ async fn test_write_manifest(
     .unwrap();
     assert_eq!(
         manifest.writer_feature_flags,
-        feature_flags::FLAG_DELETION_FILES
+        feature_flags::FLAG_DELETION_FILES | feature_flags::FLAG_TABLE_UUID
     );
     assert_eq!(
         manifest.reader_feature_flags,
@@ -2303,8 +2306,11 @@ async fn same_fragment_mixed_v2_files_validate_and_scan() {
     assert_eq!(actual, expected);
 }
 
+#[rstest]
+#[case::unknown_flags(false)]
+#[case::different_table_uuid(true)]
 #[tokio::test]
-async fn test_restore_rejects_unknown_target_flags() {
+async fn test_restore_rejects_invalid_target(#[case] different_table: bool) {
     let test_uri = TempStrDir::default();
     let data = gen_batch()
         .col("i", array::step::<Int32Type>())
@@ -2312,15 +2318,19 @@ async fn test_restore_rejects_unknown_target_flags() {
     let dataset = Dataset::write(data, &test_uri, None).await.unwrap();
 
     let write_config = ManifestBuildConfig::default().with_auto_set_feature_flags(false);
-    let mut unknown_manifest = dataset.manifest.as_ref().clone();
-    unknown_manifest.version = 2;
-    unknown_manifest.reader_feature_flags |= feature_flags::FLAG_UNKNOWN;
-    unknown_manifest.writer_feature_flags |= feature_flags::FLAG_UNKNOWN;
+    let mut target = dataset.manifest.as_ref().clone();
+    target.version = 2;
+    if different_table {
+        target.table_uuid = Some(uuid::Uuid::new_v4());
+    } else {
+        target.reader_feature_flags |= feature_flags::FLAG_UNKNOWN;
+        target.writer_feature_flags |= feature_flags::FLAG_UNKNOWN;
+    }
     write_manifest_file(
         dataset.table_state.object_store.as_ref(),
         dataset.table_state.commit_handler.as_ref(),
         &dataset.table_state.base,
-        &mut unknown_manifest,
+        &mut target,
         None,
         &write_config,
         dataset.table_state.manifest_location.naming_scheme,
@@ -2360,7 +2370,12 @@ async fn test_restore_rejects_unknown_target_flags() {
     .await
     .unwrap_err();
 
-    assert!(matches!(error, Error::NotSupported { .. }), "{error}");
+    if different_table {
+        assert!(matches!(error, Error::InvalidInput { .. }), "{error}");
+        assert!(error.to_string().contains("table_uuid"), "{error}");
+    } else {
+        assert!(matches!(error, Error::NotSupported { .. }), "{error}");
+    }
 }
 
 #[tokio::test]
@@ -2765,6 +2780,7 @@ async fn test_deep_clone(
         .deep_clone(cloned_uri, "tag", Some(store_params.clone()))
         .await
         .unwrap();
+    assert_ne!(cloned_dataset.uuid().unwrap(), branch.uuid().unwrap());
 
     // Validate target dataset rows
     let batches = cloned_dataset

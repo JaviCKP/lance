@@ -645,11 +645,13 @@ def test_schema_metadata(tmp_path: Path):
 
 
 def test_get_version(tmp_path: Path):
-    lance.write_dataset(pa.table({"a": range(10)}), tmp_path)
+    table_uuid = lance.write_dataset(pa.table({"a": range(10)}), tmp_path).uuid()
+    assert isinstance(table_uuid, uuid.UUID)
     lance.write_dataset(pa.table({"a": range(5)}), tmp_path, mode="append")
     dataset = lance.dataset(tmp_path)
     dataset.delete("a < 3")
 
+    assert dataset.uuid() == table_uuid
     info = dataset.get_version()
     assert info == dataset.versions()[-1]
     assert info["version"] == dataset.version
@@ -10084,6 +10086,11 @@ def test_scan_batches_tags_deleted_rows(tmp_path, stable_row_ids, with_row_addre
         for item in tagged
         for _ in range(item.record_batch.num_rows)
     ] == [0, 1, 2, 0, 1]
+
+
+def test_legacy_table_uuid():
+    fixture = Path(__file__).resolve().parents[3] / "test_data/v0.7.5/with_deletions"
+    assert lance.dataset(fixture).uuid() is None
 
 
 def test_scan_batches_tags_legacy_deleted_rows(tmp_path):

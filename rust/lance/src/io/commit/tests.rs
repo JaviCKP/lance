@@ -3117,6 +3117,10 @@ async fn test_create_dataset_succeeds_when_conflict_is_own_commit() {
     let ds = Dataset::write(reader, uri, Some(params))
         .await
         .expect("creation whose commit landed must succeed");
+    assert_eq!(
+        ds.uuid().unwrap(),
+        Dataset::open(uri).await.unwrap().uuid().unwrap()
+    );
     assert_eq!(ds.version().version, 1);
     assert_eq!(ds.count_rows(None).await.unwrap(), 3);
 }

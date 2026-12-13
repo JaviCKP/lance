@@ -15,6 +15,7 @@ use std::vec;
 use crate::Dataset;
 use crate::dataset::builder::DatasetBuilder;
 use crate::dataset::cleanup::CleanupPolicyBuilder;
+use crate::dataset::optimize::{CompactionOptions, compact_files};
 use crate::dataset::transaction::{Operation, Transaction};
 use crate::dataset::{
     AutoCleanupParams, DatasetRuntimeConfig, MergeInsertBuilder, NewColumnTransform,
@@ -1391,6 +1392,7 @@ async fn test_attached_commit_from_detached_version_is_rejected(#[case] write: W
 
     // A detached commit on top of the detached version is still allowed.
     let restacked = commit_detached_append(&staged, 15..20).await;
+    assert_eq!(restacked.uuid(), source.uuid());
     assert_eq!(restacked.count_rows(None).await.unwrap(), 20);
 }
 
@@ -1448,6 +1450,7 @@ async fn test_restore(
     // Restore to a previous version
     dataset.restore().await.unwrap();
     assert_eq!(dataset.manifest.version, 3);
+    assert_eq!(dataset.uuid(), original_manifest.table_uuid);
     assert_eq!(dataset.manifest.fragments, original_manifest.fragments);
     assert_eq!(dataset.manifest.schema, original_manifest.schema);
 
@@ -2253,6 +2256,37 @@ async fn test_fragment_id_never_reset() {
 }
 
 #[tokio::test]
+async fn table_uuid_survives_compaction_and_metadata_replacement() {
+    let dir = TempStrDir::default();
+    let data = gen_batch()
+        .col("i", array::step::<Int32Type>())
+        .into_reader_rows(RowCount::from(4), BatchCount::from(1));
+    let mut ds = Dataset::write(
+        data,
+        dir.as_str(),
+        Some(WriteParams {
+            max_rows_per_file: 2,
+            ..Default::default()
+        }),
+    )
+    .await
+    .unwrap();
+    let uuid = ds.uuid().unwrap();
+    ds.update_metadata([("key", "value")])
+        .replace()
+        .await
+        .unwrap();
+    let metrics = compact_files(&mut ds, CompactionOptions::default(), None)
+        .await
+        .unwrap();
+    assert_eq!(metrics.fragments_removed, 2);
+    assert_eq!(
+        Dataset::open(dir.as_str()).await.unwrap().uuid(),
+        Some(uuid)
+    );
+}
+
+#[tokio::test]
 async fn test_overwrite_does_not_reuse_fragment_ids() {
     // An overwrite replaces every fragment, but the ids it hands out must still
     // continue from the dataset's high water mark: an id that named one set of
@@ -2278,9 +2312,11 @@ async fn test_overwrite_does_not_reuse_fragment_ids() {
     };
 
     let dataset = write(WriteMode::Create, 30).await.unwrap();
+    let table_uuid = dataset.uuid().unwrap();
     assert_eq!(fragment_ids(&dataset), vec![0, 1, 2]);
 
     let dataset = write(WriteMode::Overwrite, 20).await.unwrap();
+    assert_eq!(dataset.uuid(), Some(table_uuid));
     assert_eq!(fragment_ids(&dataset), vec![3, 4]);
     assert_eq!(dataset.manifest.max_fragment_id(), Some(4));
 
@@ -2427,9 +2463,11 @@ async fn test_create_branch_and_shallow_clone_from_other_branch() {
 
     // main v1: 50 rows.
     let mut main_ds = write(test_uri.clone(), 0, 50, WriteMode::Create).await;
+    let table_uuid = main_ds.uuid().unwrap();
     // dev: forked at v1, appended 30 rows -> dev v2 has 80 rows.
     let mut dev_ds = main_ds.create_branch("dev", 1, None).await.unwrap();
     dev_ds.append(gen_rows(1000, 30), None).await.unwrap();
+    assert_eq!(dev_ds.uuid(), Some(table_uuid));
     // Diverge main to the same version number with a different row count.
     let mut main_ds = write(test_uri.clone(), 5000, 10, WriteMode::Append).await; // main v2: 60 rows
 
@@ -2438,6 +2476,7 @@ async fn test_create_branch_and_shallow_clone_from_other_branch() {
         .create_branch("child", ("dev", 2), None)
         .await
         .unwrap();
+    assert_eq!(child_ds.uuid(), Some(table_uuid));
     assert_eq!(
         child_ds.count_rows(None).await.unwrap(),
         80,
@@ -2450,6 +2489,13 @@ async fn test_create_branch_and_shallow_clone_from_other_branch() {
         .shallow_clone(&clone_uri, ("dev", 2), None)
         .await
         .unwrap();
+    assert_ne!(cloned_ds.uuid().unwrap(), table_uuid);
+    let reopened = DatasetBuilder::from_uri(&clone_uri)
+        .with_base_store_params(&test_uri, Default::default())
+        .load()
+        .await
+        .unwrap();
+    assert_eq!(reopened.uuid(), cloned_ds.uuid());
     assert_eq!(
         cloned_ds.count_rows(None).await.unwrap(),
         80,

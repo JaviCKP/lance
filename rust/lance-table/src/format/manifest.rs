@@ -17,6 +17,7 @@ use prost_types::Timestamp;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
+use uuid::Uuid;
 
 use super::encoded_fragments::{EncodedFragmentCache, carry_encoded_fragments};
 use super::{ClusteringDefinition, Fragment, InlineRowIds, RowIdMeta};
@@ -40,6 +41,9 @@ use lance_io::utils::read_struct;
 pub struct Manifest {
     /// Dataset schema.
     pub schema: Schema,
+
+    /// Persistent identity shared by all versions and branches. Older tables have no UUID.
+    pub table_uuid: Option<Uuid>,
 
     /// Dataset version
     pub version: u64,
@@ -221,6 +225,7 @@ impl Manifest {
 
         Self {
             schema,
+            table_uuid: None,
             version: 1,
             branch: None,
             writer_version: Some(WriterVersion::default()),
@@ -256,6 +261,7 @@ impl Manifest {
 
         Self {
             schema,
+            table_uuid: previous.table_uuid,
             version: previous.version + 1,
             branch: previous.branch.clone(),
             writer_version: Some(WriterVersion::default()),
@@ -317,6 +323,7 @@ impl Manifest {
 
         Self {
             schema: self.schema.clone(),
+            table_uuid: self.table_uuid,
             version: self.version,
             branch: branch_name,
             writer_version: self.writer_version.clone(),
@@ -1385,6 +1392,14 @@ impl TryFrom<pb::Manifest> for Manifest {
 
         Ok(Self {
             schema,
+            table_uuid: p
+                .table_uuid
+                .as_ref()
+                .map(Uuid::try_from)
+                .transpose()
+                .map_err(|err| {
+                    Error::corrupt_file_named("manifest", format!("Invalid table_uuid: {err}"))
+                })?,
             version: p.version,
             branch: p.branch,
             writer_version,
@@ -1462,7 +1477,7 @@ pub fn pb_manifest_without_fragments(m: &Manifest) -> pb::Manifest {
         branch: m.branch.clone(),
         clustering: m.clustering.iter().map(pb::Clustering::from).collect(),
         max_clustering_id: m.max_clustering_id,
-        table_uuid: None,
+        table_uuid: m.table_uuid.as_ref().map(Into::into),
         writer_version: m
             .writer_version
             .as_ref()
@@ -1583,6 +1598,17 @@ mod tests {
     use arrow_schema::{DataType, Field as ArrowField, Schema as ArrowSchema};
     use lance_core::datatypes::Field;
     use roaring::RoaringBitmap;
+
+    #[test]
+    fn malformed_table_uuid_is_not_an_older_table() {
+        let manifest = pb::Manifest {
+            table_uuid: Some(pb::Uuid { uuid: vec![1; 15] }),
+            ..Default::default()
+        };
+        let err = Manifest::try_from(manifest).unwrap_err();
+        assert!(matches!(err, Error::CorruptFile { .. }));
+        assert!(err.to_string().contains("table_uuid"));
+    }
 
     #[test]
     fn clustering_proto_retains_definitions_references_and_generic_metadata() {

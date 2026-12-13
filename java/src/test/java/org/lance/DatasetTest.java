@@ -330,6 +330,7 @@ public class DatasetTest {
               .toString();
       try (Dataset historicalDataset = Dataset.open(historicalPath, allocator)) {
         assertTrue(historicalDataset.getWriterVersion().isEmpty());
+        assertTrue(historicalDataset.getUuid().isEmpty());
       }
 
       // This fixture was written by lance 2.0.0-beta.1. Reading it through Dataset verifies
@@ -455,6 +456,7 @@ public class DatasetTest {
       ZonedDateTime before = ZonedDateTime.now();
       try (Dataset dataset = testDataset.createEmptyDataset()) {
         ZonedDateTime time1 = dataset.getVersion().getDataTime();
+        UUID tableUuid = dataset.getUuid().orElseThrow(AssertionError::new);
         assertEquals(1, dataset.version());
         assertEquals(dataset.getVersion().getId(), dataset.version());
         assertTrue(time1.isEqual(before) || time1.isAfter(before));
@@ -465,6 +467,7 @@ public class DatasetTest {
         // Write first batch of data
         try (Dataset dataset2 = testDataset.write(1, 5)) {
           ZonedDateTime time2 = dataset2.getVersion().getDataTime();
+          assertEquals(tableUuid, dataset2.getUuid().orElseThrow(AssertionError::new));
           assertEquals(1, dataset.version());
           assertEquals(dataset.getVersion().getId(), dataset.version());
           assertEquals(2, dataset.latestVersion());

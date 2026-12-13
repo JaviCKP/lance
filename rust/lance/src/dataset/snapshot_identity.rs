@@ -115,6 +115,8 @@ mod tests {
         assert_eq!(ds_a.version().version, 1);
 
         std::fs::remove_dir_all(&uri).unwrap();
+        // The opened snapshot still knows its identity without storage access.
+        let original = ds_a.uuid().unwrap();
         let reader = RecordBatchIterator::new(vec![Ok(batch.clone())], batch.schema());
         let ds_b = Dataset::write(reader, &uri, Some(WriteParams::default()))
             .await
@@ -124,6 +126,8 @@ mod tests {
             .expect("native commit has identity");
         assert_eq!(ds_b.version().version, 1);
         assert_ne!(id_a, id_b);
+        assert_ne!(original, ds_b.uuid().unwrap());
+        assert_eq!(Dataset::open(&uri).await.unwrap().uuid(), ds_b.uuid());
     }
 
     #[tokio::test]

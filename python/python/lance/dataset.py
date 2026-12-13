@@ -29,6 +29,7 @@ from typing import (
     Tuple,
     Union,
 )
+from uuid import UUID
 
 import pyarrow as pa
 import pyarrow.dataset
@@ -115,8 +116,6 @@ from .util import (
 )
 
 if TYPE_CHECKING:
-    import uuid
-
     from pyarrow._compute import Expression
 
     from lance.namespace import LanceNamespace
@@ -768,7 +767,7 @@ class LanceDataset(pa.dataset.Dataset):
         fragment_readahead: Optional[int] = None,
         scan_in_order: Optional[bool] = None,
         fragments: Optional[Iterable[LanceFragment]] = None,
-        index_segments: Optional[Iterable[Union[str, uuid.UUID]]] = None,
+        index_segments: Optional[Iterable[Union[str, UUID]]] = None,
         full_text_query: Optional[Union[str, Dict[str, Any], FullTextQuery]] = None,
         *,
         prefilter: Optional[bool] = None,
@@ -2023,7 +2022,7 @@ class LanceDataset(pa.dataset.Dataset):
         disable_scoring_autoprojection: Optional[bool] = None,
         ordered_results: Optional[bool] = None,
         fragments: Optional[Iterable[LanceFragment]] = None,
-        index_segments: Optional[Iterable[Union[str, uuid.UUID]]] = None,
+        index_segments: Optional[Iterable[Union[str, UUID]]] = None,
         fast_search: Optional[bool] = None,
         include_deleted_rows: Optional[bool] = None,
         scan_stats_callback: Optional[Callable[[ScanStatistics], None]] = None,
@@ -3197,6 +3196,23 @@ class LanceDataset(pa.dataset.Dataset):
         Use :attr:`latest_version` instead when only the latest version is needed.
         """
         return self._ds.version_refs()
+
+    def uuid(self) -> Optional[UUID]:
+        """Return the table UUID, or None for older tables without one.
+
+        Versions and branches share the UUID. Independent clones have their
+        own UUID. This reads the opened snapshot without accessing storage.
+
+        Examples
+        --------
+        >>> import lance
+        >>> import pyarrow as pa
+        >>> ds = lance.write_dataset(pa.table({"a": [1]}), "memory://")
+        >>> ds.uuid() is not None
+        True
+        """
+        value = self._ds.uuid()
+        return UUID(value) if value is not None else None
 
     @property
     def version(self) -> int:
@@ -5257,7 +5273,7 @@ class LanceDataset(pa.dataset.Dataset):
         name: str,
         *,
         with_position: bool = False,
-        index_segments: Optional[Iterable[Union[str, uuid.UUID]]] = None,
+        index_segments: Optional[Iterable[Union[str, UUID]]] = None,
     ):
         """
         Prewarm an index

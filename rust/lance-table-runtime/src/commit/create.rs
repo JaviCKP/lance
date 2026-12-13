@@ -6,7 +6,7 @@ use std::sync::Arc;
 use lance_core::datatypes::Schema;
 use lance_core::{Error, Result};
 use lance_io::object_store::ObjectStore;
-use lance_table::feature_flags::{CoveringContract, ensure_can_write_manifest};
+use lance_table::feature_flags::{CoveringContract, FLAG_TABLE_UUID, ensure_can_write_manifest};
 use lance_table::format::{
     IndexMetadata, Manifest, ManifestBuildConfig, operation_may_change_schema, pb,
 };
@@ -17,6 +17,7 @@ use lance_table::transaction::{Operation, Transaction, validate_operation};
 use object_store::ObjectStoreExt;
 use object_store::path::Path;
 use prost::Message;
+use uuid::Uuid;
 
 use crate::caches::{DSMetadataCache, ManifestTransactionKey};
 use crate::refs::MAIN_BRANCH;
@@ -353,6 +354,13 @@ pub(super) async fn commit_new_dataset_with_source(
             transaction.build_manifest(None, vec![], &transaction_file, &build_config)?;
         (manifest, indices)
     };
+
+    // Branch creation also uses the clone path. Only a new table, including
+    // an independent clone, starts a new identity.
+    if manifest.branch.is_none() {
+        manifest.table_uuid = Some(Uuid::new_v4());
+        manifest.writer_feature_flags |= FLAG_TABLE_UUID;
+    }
 
     if !manifest.uses_non_reusable_field_ids() {
         fix_schema(&mut manifest)?;

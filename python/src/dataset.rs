@@ -2460,6 +2460,10 @@ impl Dataset {
             .collect()
     }
 
+    fn uuid(&self) -> Option<String> {
+        self.ds.uuid().map(|id| id.to_string())
+    }
+
     /// Fetches the currently checked out version of the dataset.
     fn version(&self) -> PyResult<u64> {
         Ok(self.ds.version_id())
