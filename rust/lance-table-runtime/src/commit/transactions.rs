@@ -424,14 +424,11 @@ async fn finish_transaction(
 fn load_new_transactions(
     dataset: &Table,
     source: TransactionReadSource,
+    since_version: u64,
 ) -> NewTransactionResult<'_> {
-    // Include the read version so an up-to-date writer can verify its generation
-    // and observe naming migrations without a second listing.
-    // On non-lexically-ordered stores the hint still avoids an O(n) listing.
     let io_parallelism = dataset.state.object_store.as_ref().io_parallelism();
     // Both stages must poll their input even when the store permits only one I/O.
     let stage_parallelism = (io_parallelism / 2).max(1);
-    let since_version = dataset.manifest.version.saturating_sub(1);
     let (location_tx, location_rx) = tokio::sync::oneshot::channel();
     let mut location_tx = Some(location_tx);
     let locations = dataset
@@ -447,7 +444,10 @@ fn load_new_transactions(
                 let _ = tx.send(location.clone());
             }
         })
-        .try_filter(|location| futures::future::ready(location.version > dataset.manifest.version));
+        // Locations are newest first. Stop at the base without fetching another page.
+        .try_take_while(|location| {
+            futures::future::ready(Ok(location.version > dataset.manifest.version))
+        });
 
     // Will send the latest manifest via a channel.
     let (latest_tx, latest_rx) = tokio::sync::oneshot::channel();
@@ -504,15 +504,16 @@ pub async fn load_and_sort_new_transactions(
     source: TransactionReadSource,
 ) -> Result<(Table, Vec<(u64, Arc<Transaction>)>)> {
     let (dataset, transactions, _) =
-        load_and_sort_new_transactions_with_location(dataset, source).await?;
+        load_and_sort_new_transactions_with_location(dataset, source, dataset.version_id()).await?;
     Ok((dataset, transactions))
 }
 
 /// Also return the first authoritative location observed by the listing.
-/// It is absent if the history no longer reaches the read version.
+/// It is absent if no version exceeds the listing bound.
 pub(super) async fn load_and_sort_new_transactions_with_location(
     dataset: &Table,
     source: TransactionReadSource,
+    since_version: u64,
 ) -> Result<(
     Table,
     Vec<(u64, Arc<Transaction>)>,
@@ -521,7 +522,7 @@ pub(super) async fn load_and_sort_new_transactions_with_location(
     let NewTransactionResult {
         dataset: new_ds,
         new_transactions,
-    } = load_new_transactions(dataset, source);
+    } = load_new_transactions(dataset, source, since_version);
     let new_transactions = new_transactions.try_collect::<Vec<_>>();
     let ((new_ds, location), mut txns) =
         futures::future::try_join(new_ds, new_transactions).await?;

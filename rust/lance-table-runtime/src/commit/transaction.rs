@@ -17,6 +17,7 @@ use lance_table::format::{
 };
 use lance_table::io::commit::{
     CommitConfig, CommitError, CommitHandler, ManifestLocation, ManifestNamingScheme,
+    uses_version_hint,
 };
 use lance_table::io::manifest::{read_manifest, read_manifest_indexes};
 use lance_table::transaction::action::ApplyError;
@@ -594,7 +595,7 @@ fn ensure_same_table(expected: &Manifest, observed: &Manifest) -> Result<()> {
 }
 
 /// Validate a head that we did not already load during rebase.
-pub(super) async fn validate_commit_location(
+async fn validate_commit_location(
     dataset: &Table,
     object_store: &ObjectStore,
     location: &ManifestLocation,
@@ -608,21 +609,21 @@ pub(super) async fn validate_commit_location(
             ),
         });
     }
-    if Arc::ptr_eq(&object_store.inner, &dataset.state.object_store.inner)
-        && dataset.state.is_same_manifest(&dataset.manifest)
-        && location.path == dataset.manifest_location().path
-        && location.e_tag.as_deref().is_some_and(strong_etag)
-        && dataset
-            .view()
-            .already_checked_out(location, dataset.manifest.branch.as_deref())
+    // ETags are comparable only for the same object. A rewrite can change
+    // the ETag without changing the table, so confirm against the stored UUID.
+    let base = dataset.manifest_location();
+    if location.version == dataset.version_id()
+        && location.path == base.path
+        && let (Some(previous), Some(current)) = (&base.e_tag, &location.e_tag)
+        && strong_etag(previous)
+        && strong_etag(current)
+        && previous != current
     {
-        return Ok(());
+        let head = read_manifest(object_store, &location.path, location.size).await?;
+        ensure_can_write_manifest(&head)?;
+        ensure_same_table(&dataset.manifest, &head)?;
     }
-    // A copy or V1-to-V2 migration can change the ETag without changing the
-    // table. Without a matching generation, bypass the version-keyed cache.
-    let head = read_manifest(object_store, &location.path, location.size).await?;
-    ensure_can_write_manifest(&head)?;
-    ensure_same_table(&dataset.manifest, &head)
+    Ok(())
 }
 
 /// What [`check_commit_window`] checked a transaction against.
@@ -632,7 +633,7 @@ struct CommitWindow<'a> {
     /// The rebase to finish against `dataset`.
     rebase: TransactionRebase<'a>,
     other_transactions: Vec<(u64, Arc<Transaction>)>,
-    latest_location: ManifestLocation,
+    latest_location: Option<ManifestLocation>,
 }
 
 /// Checks `transaction` against every version committed after `dataset` by
@@ -655,19 +656,30 @@ async fn check_commit_window<'a>(
     } else {
         TransactionReadSource::SessionCache
     };
+    // V1 already includes the base to detect naming migrations. An ordered
+    // listing sees it for free, but probing a V2 base by hint can add a HEAD.
+    let include_base = dataset.manifest_location().naming_scheme == ManifestNamingScheme::V1
+        || !uses_version_hint(&dataset.state.object_store);
+    let since_version = checked_since
+        .version
+        .saturating_sub(u64::from(include_base));
     let (dataset, other_transactions, latest_location) =
-        load_and_sort_new_transactions_with_location(dataset, source).await?;
+        load_and_sort_new_transactions_with_location(dataset, source, since_version).await?;
 
-    let latest_location = latest_location.ok_or_else(|| Error::RefConflict {
-        message: format!(
-            "Cannot verify table identity: no manifest at or after version {}",
-            checked_since.version
-        ),
-    })?;
-    if latest_location.version == checked_since.version {
-        validate_commit_location(&dataset, &dataset.state.object_store, &latest_location).await?;
-    } else {
-        ensure_same_table(&original_dataset.manifest, &dataset.manifest)?;
+    match &latest_location {
+        Some(location) if location.version == checked_since.version => {
+            validate_commit_location(&dataset, &dataset.state.object_store, location).await?;
+        }
+        Some(_) => ensure_same_table(&original_dataset.manifest, &dataset.manifest)?,
+        None if include_base => {
+            return Err(Error::RefConflict {
+                message: format!(
+                    "Cannot verify table identity: no manifest at or after version {}",
+                    checked_since.version
+                ),
+            });
+        }
+        None => {}
     }
     ensure_can_write_manifest(&dataset.manifest)?;
 
@@ -983,32 +995,31 @@ async fn commit_transaction_inner(
     let mut committed_since_read: Vec<(u64, Arc<Transaction>)> = Vec::new();
 
     while backoff.attempt() < num_attempts {
-        let latest_location;
+        let mut latest_location = None;
         // We are pessimistic here and assume there may be other transactions
         // we need to check for. We could be optimistic here and blindly
         // attempt to commit, giving faster performance for sequence writes and
         // slower performance for concurrent writes. But that makes the fast path
         // faster and the slow path slower, which makes performance less predictable
         // for users. So we always check for other transactions.
-        if conditional_commit || strict_overwrite {
+        if let Some(expected_version) = expected_latest_version {
             ensure_can_write_manifest(&dataset.manifest)?;
-            latest_location = commit_handler
+            let location = commit_handler
                 .resolve_latest_location(&dataset.state.base, object_store)
                 .await?;
-            if let Some(expected_version) = expected_latest_version
-                && latest_location.version != expected_version
-            {
+            if location.version != expected_version {
                 return Err(ConcurrentVersion::conflict(
                     expected_version,
                     format!(
                         "latest version advanced from the expected {expected_version} to {} \
                          before the conditional commit could be applied",
-                        latest_location.version
+                        location.version
                     ),
                 ));
             }
-            validate_commit_location(&dataset, object_store, &latest_location).await?;
-        } else {
+            validate_commit_location(&dataset, object_store, &location).await?;
+            latest_location = Some(location);
+        } else if !strict_overwrite {
             let checked_since = dataset.manifest.version;
             let CommitWindow {
                 dataset: loaded_dataset,
@@ -1054,19 +1065,23 @@ async fn commit_transaction_inner(
                 attempt.uuids.insert(assembly.entry.uuid);
             }
             tagged_rewrite = assembly;
+        } else {
+            ensure_can_write_manifest(&dataset.manifest)?;
         }
 
         // Migration can rename manifests without advancing the version. Only
         // catch-up may have used a different handler or store from publication.
         if manifest_naming_scheme == ManifestNamingScheme::V1 {
             manifest_naming_scheme =
-                if conditional_commit || strict_overwrite || reuse_read_location {
-                    latest_location.naming_scheme
-                } else {
-                    commit_handler
-                        .resolve_latest_location(&dataset.state.base, object_store)
-                        .await?
-                        .naming_scheme
+                match latest_location.filter(|_| conditional_commit || reuse_read_location) {
+                    Some(location) => location.naming_scheme,
+                    None => {
+                        let location = commit_handler
+                            .resolve_latest_location(&dataset.state.base, object_store)
+                            .await?;
+                        validate_commit_location(&dataset, object_store, &location).await?;
+                        location.naming_scheme
+                    }
                 };
         }
         let attempt_start = Instant::now();
