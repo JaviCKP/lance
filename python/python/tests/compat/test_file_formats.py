@@ -205,7 +205,7 @@ class ManagedBlobCompatibility(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self, released=None):
+    def create(self):
         field = lance.blob_field("blob").with_metadata(
             {
                 "lance-encoding:blob-inline-size-threshold": "8",
@@ -218,7 +218,7 @@ class ManagedBlobCompatibility(UpgradeDowngradeTest):
         )
         self.write_dataset(
             table,
-            released=released,
+            self.path,
             data_storage_version="2.2",
             max_rows_per_file=2,
             max_rows_per_group=2,
@@ -260,7 +260,7 @@ def test_default_blob_writes_and_compaction_remain_compatible(
 ):
     case = ManagedBlobCompatibility(tmp_path / "blobs.lance")
     released = venv_factory.get_venv(version)
-    case.create(released)
+    case.create_for_downgrade(released)
     released.execute_method(case, "check_unflagged")
     dataset = lance.dataset(case.path)
     dataset.optimize.compact_files(
@@ -329,7 +329,7 @@ class BasicTypes2_1(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self, released=None):
+    def create(self):
         batch = build_basic_types()
         with LanceFileWriter(
             str(self.path), version="2.1", schema=batch.schema
@@ -355,7 +355,7 @@ class BasicTypes2_2(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self, released=None):
+    def create(self):
         batch = build_basic_types()
         with LanceFileWriter(
             str(self.path), version="2.2", schema=batch.schema
@@ -392,7 +392,7 @@ class FileCompat(UpgradeDowngradeTest):
         self.data_factory = data_factory
         self.name = name
 
-    def create(self, released=None):
+    def create(self):
         """Create Lance file with test data."""
         batch = self.data_factory()
         with LanceFileWriter(
@@ -421,9 +421,9 @@ class BasicTypesLegacy(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self, released=None):
+    def create(self):
         batch = build_basic_types()
-        self.write_dataset(batch, released, data_storage_version="0.1")
+        self.write_dataset(batch, self.path, data_storage_version="0.1")
 
     def check_read(self):
         ds = lance.dataset(self.path)

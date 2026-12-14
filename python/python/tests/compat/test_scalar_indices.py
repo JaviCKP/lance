@@ -23,6 +23,7 @@ from packaging.version import Version
 from .compat_decorator import (
     UpgradeDowngradeTest,
     compat_test,
+    write_legacy_dataset,
 )
 from .util import safe_data_storage_version
 
@@ -85,7 +86,7 @@ class BTreeIndex(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self, released=None):
+    def create(self):
         """Create dataset with BTREE index."""
         shutil.rmtree(self.path, ignore_errors=True)
         data = pa.table(
@@ -94,7 +95,12 @@ class BTreeIndex(UpgradeDowngradeTest):
                 "btree": pa.array(range(1000)),
             }
         )
-        dataset = self.write_dataset(data, released, max_rows_per_file=100)
+        dataset = self.write_dataset(
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+        )
         dataset.create_scalar_index("btree", "BTREE")
 
     def check_read(self):
@@ -177,7 +183,7 @@ class BTreeRowAddressDomainIndex(UpgradeDowngradeTest):
             "14.0.0"
         )
 
-    def create(self, released=None):
+    def create(self):
         """Create a stable-row-id dataset with a BTREE index."""
         shutil.rmtree(self.path, ignore_errors=True)
         data = pa.table(
@@ -187,7 +193,11 @@ class BTreeRowAddressDomainIndex(UpgradeDowngradeTest):
             }
         )
         dataset = self.write_dataset(
-            data, released, max_rows_per_file=100, enable_stable_row_ids=True
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+            enable_stable_row_ids=True,
         )
         dataset.create_scalar_index("btree", "BTREE")
 
@@ -269,7 +279,7 @@ class BTreeRowIdDomainIndex(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self, released=None):
+    def create(self):
         """Create a dataset without stable row ids and a BTREE index."""
         shutil.rmtree(self.path, ignore_errors=True)
         data = pa.table(
@@ -278,7 +288,12 @@ class BTreeRowIdDomainIndex(UpgradeDowngradeTest):
                 "btree": pa.array(range(1000)),
             }
         )
-        dataset = self.write_dataset(data, released, max_rows_per_file=100)
+        dataset = self.write_dataset(
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+        )
         dataset.create_scalar_index("btree", "BTREE")
 
     def _assert_queryable_and_indexed(self):
@@ -334,7 +349,7 @@ class BitmapLabelListIndex(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self, released=None):
+    def create(self):
         """Create dataset with BITMAP and LABEL_LIST indices."""
         shutil.rmtree(self.path, ignore_errors=True)
         data = pa.table(
@@ -344,7 +359,12 @@ class BitmapLabelListIndex(UpgradeDowngradeTest):
                 "label_list": pa.array([[f"label{i}"] for i in range(1000)]),
             }
         )
-        dataset = self.write_dataset(data, released, max_rows_per_file=100)
+        dataset = self.write_dataset(
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+        )
         dataset.create_scalar_index("bitmap", "BITMAP")
         dataset.create_scalar_index("label_list", "LABEL_LIST")
 
@@ -421,7 +441,7 @@ class BitmapRowAddressDomainIndex(UpgradeDowngradeTest):
             "15.0.0"
         )
 
-    def create(self, released=None):
+    def create(self):
         """Create a stable-row-id dataset with a BITMAP index."""
         shutil.rmtree(self.path, ignore_errors=True)
         data = pa.table(
@@ -431,7 +451,11 @@ class BitmapRowAddressDomainIndex(UpgradeDowngradeTest):
             }
         )
         dataset = self.write_dataset(
-            data, released, max_rows_per_file=100, enable_stable_row_ids=True
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+            enable_stable_row_ids=True,
         )
         dataset.create_scalar_index("bitmap", "BITMAP")
 
@@ -509,7 +533,7 @@ class BitmapRowIdDomainIndex(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self, released=None):
+    def create(self):
         """Create a dataset without stable row ids and a BITMAP index."""
         shutil.rmtree(self.path, ignore_errors=True)
         data = pa.table(
@@ -518,7 +542,12 @@ class BitmapRowIdDomainIndex(UpgradeDowngradeTest):
                 "bitmap": pa.array(range(1000)),
             }
         )
-        dataset = self.write_dataset(data, released, max_rows_per_file=100)
+        dataset = self.write_dataset(
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+        )
         dataset.create_scalar_index("bitmap", "BITMAP")
 
     def _assert_queryable_and_indexed(self):
@@ -600,7 +629,7 @@ class LabelListRowAddressDomainIndex(UpgradeDowngradeTest):
             "15.0.0"
         )
 
-    def create(self, released=None):
+    def create(self):
         """Create a stable-row-id dataset with a LABEL_LIST index."""
         shutil.rmtree(self.path, ignore_errors=True)
         data = pa.table(
@@ -610,7 +639,11 @@ class LabelListRowAddressDomainIndex(UpgradeDowngradeTest):
             }
         )
         dataset = self.write_dataset(
-            data, released, max_rows_per_file=100, enable_stable_row_ids=True
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+            enable_stable_row_ids=True,
         )
         dataset.create_scalar_index("label_list", "LABEL_LIST")
 
@@ -691,7 +724,7 @@ class LabelListRowIdDomainIndex(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self, released=None):
+    def create(self):
         """Create a dataset without stable row ids and a LABEL_LIST index."""
         shutil.rmtree(self.path, ignore_errors=True)
         data = pa.table(
@@ -700,7 +733,12 @@ class LabelListRowIdDomainIndex(UpgradeDowngradeTest):
                 "label_list": pa.array([[f"label{i}"] for i in range(1000)]),
             }
         )
-        dataset = self.write_dataset(data, released, max_rows_per_file=100)
+        dataset = self.write_dataset(
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+        )
         dataset.create_scalar_index("label_list", "LABEL_LIST")
 
     def _assert_queryable_and_indexed(self):
@@ -755,7 +793,7 @@ class NgramIndex(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self, released=None):
+    def create(self):
         """Create dataset with NGRAM index."""
         shutil.rmtree(self.path, ignore_errors=True)
         data = pa.table(
@@ -764,7 +802,12 @@ class NgramIndex(UpgradeDowngradeTest):
                 "ngram": pa.array([f"word{i}" for i in range(1000)]),
             }
         )
-        dataset = self.write_dataset(data, released, max_rows_per_file=100)
+        dataset = self.write_dataset(
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+        )
         dataset.create_scalar_index("ngram", "NGRAM")
 
     def check_read(self):
@@ -831,7 +874,7 @@ class NgramRowAddressDomainIndex(UpgradeDowngradeTest):
             "15.0.0"
         )
 
-    def create(self, released=None):
+    def create(self):
         """Create a stable-row-id dataset with an NGRAM index."""
         shutil.rmtree(self.path, ignore_errors=True)
         data = pa.table(
@@ -841,7 +884,11 @@ class NgramRowAddressDomainIndex(UpgradeDowngradeTest):
             }
         )
         dataset = self.write_dataset(
-            data, released, max_rows_per_file=100, enable_stable_row_ids=True
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+            enable_stable_row_ids=True,
         )
         dataset.create_scalar_index("ngram", "NGRAM")
 
@@ -903,7 +950,7 @@ class ZonemapBloomfilterIndex(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self, released=None):
+    def create(self):
         """Create dataset with ZONEMAP and BLOOMFILTER indices.
 
         The zonemap columns contain nulls at rows 0 and 500 so that IS NULL
@@ -924,7 +971,12 @@ class ZonemapBloomfilterIndex(UpgradeDowngradeTest):
                 "bloomfilter": pa.array(range(1000)),
             }
         )
-        dataset = self.write_dataset(data, released, max_rows_per_file=100)
+        dataset = self.write_dataset(
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+        )
         dataset.create_scalar_index("zonemap", "ZONEMAP")
         dataset.create_scalar_index("zonemap_str", "ZONEMAP")
         dataset.create_scalar_index("bloomfilter", "BLOOMFILTER")
@@ -1069,7 +1121,7 @@ class ZonemapConfigSeedNestedNameIndex(UpgradeDowngradeTest):
             }
         )
 
-    def create(self, released=None):
+    def create(self):
         """Create the dataset and index `st.val`."""
         shutil.rmtree(self.path, ignore_errors=True)
         dataset = lance.write_dataset(
@@ -1149,7 +1201,7 @@ class JsonIndex(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self, released=None):
+    def create(self):
         """Create dataset with JSON index."""
         from lance.indices import IndexConfig
 
@@ -1160,7 +1212,12 @@ class JsonIndex(UpgradeDowngradeTest):
                 "json": pa.array([f'{{"val": {i}}}' for i in range(1000)], pa.json_()),
             }
         )
-        dataset = self.write_dataset(data, released, max_rows_per_file=100)
+        dataset = self.write_dataset(
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+        )
         dataset.create_scalar_index(
             "json",
             IndexConfig(
@@ -1227,7 +1284,7 @@ class JsonRowAddressDomainIndex(UpgradeDowngradeTest):
     def skip_upgrade_downgrade(self, version: str) -> bool:
         return _creator_rejects_json_wrapped_row_address_index(version)
 
-    def create(self, released=None):
+    def create(self):
         """Create a stable-row-id dataset with a JSON index over BTREE."""
         from lance.indices import IndexConfig
 
@@ -1239,7 +1296,11 @@ class JsonRowAddressDomainIndex(UpgradeDowngradeTest):
             }
         )
         dataset = self.write_dataset(
-            data, released, max_rows_per_file=100, enable_stable_row_ids=True
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+            enable_stable_row_ids=True,
         )
         dataset.create_scalar_index(
             "json",
@@ -1307,7 +1368,7 @@ class FtsIndex(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self, released=None):
+    def create(self):
         """Create dataset with FTS index."""
         shutil.rmtree(self.path, ignore_errors=True)
         data = pa.table(
@@ -1318,7 +1379,12 @@ class FtsIndex(UpgradeDowngradeTest):
                 ),
             }
         )
-        dataset = self.write_dataset(data, released, max_rows_per_file=100)
+        dataset = self.write_dataset(
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+        )
         kwargs = {"with_position": True}
         # Downgrade reads use older wheels, so current-created FTS indexes must
         # stay on the legacy posting block layout.
@@ -1516,7 +1582,8 @@ def test_fts_covering_with_older_writers(
 
 def run_fts_covering_old_writer_case(old, tmp_path, covered=True):
     case = CoveredFtsIndex(tmp_path / "data.lance")
-    ds = case.write_dataset(
+    ds = write_legacy_dataset(
+        old,
         pa.table(
             {
                 "text": ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"],
@@ -1530,7 +1597,7 @@ def run_fts_covering_old_writer_case(old, tmp_path, covered=True):
                 ],
             }
         ),
-        released=old,
+        case.path,
         max_rows_per_file=1,
         data_storage_version="2.1",
     )
@@ -1597,7 +1664,8 @@ def test_v15_update_with_row_address_fts_covering(
 ):
     case = CoveredFtsIndex(tmp_path / "data.lance")
     old = venv_factory.get_venv("15.0.0")
-    ds = case.write_dataset(
+    ds = write_legacy_dataset(
+        old,
         pa.table(
             {
                 "text": ["other", "needle", "third"],
@@ -1605,7 +1673,7 @@ def test_v15_update_with_row_address_fts_covering(
                 "other": [0, 1, 2],
             }
         ),
-        released=old,
+        case.path,
         enable_stable_row_ids=True,
         max_rows_per_file=1,
         data_storage_version="2.1",
@@ -1698,7 +1766,7 @@ class InvertedRowAddressDomainIndex(UpgradeDowngradeTest):
             _reader_supports_inverted_row_address_index(self.compat_version)
         )
 
-    def create(self, released=None):
+    def create(self):
         """Create a stable-row-id dataset with an Inverted (FTS) index."""
         shutil.rmtree(self.path, ignore_errors=True)
         data = pa.table(
@@ -1710,7 +1778,11 @@ class InvertedRowAddressDomainIndex(UpgradeDowngradeTest):
             }
         )
         dataset = self.write_dataset(
-            data, released, max_rows_per_file=100, enable_stable_row_ids=True
+            data,
+            self.path,
+            max_rows_per_file=100,
+            data_storage_version=safe_data_storage_version(self.compat_version),
+            enable_stable_row_ids=True,
         )
         dataset.create_scalar_index("text", "INVERTED")
 

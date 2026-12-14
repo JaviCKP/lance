@@ -16,8 +16,10 @@ import sys
 import urllib.request
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from unittest.mock import patch
 
 import lance
 import pyarrow as pa
@@ -131,11 +133,20 @@ class _DatasetSeed:
         lance.write_dataset(self.data, self.path, **self.options)
 
 
+def write_legacy_dataset(released, data, path, **options):
+    """Let the release create the table so the UUID writer flag won't block it."""
+    # The 0.1 dictionary encoder needs a batch with dictionary values.
+    legacy = options.get("data_storage_version") == "0.1"
+    seed = data.slice(0, 1) if legacy else data.schema.empty_table()
+    released.execute_method(_DatasetSeed(path, seed, options), "create")
+    return lance.write_dataset(data, path, mode="overwrite", **options)
+
+
 class UpgradeDowngradeTest:
     """Base class for compatibility tests.
 
     Subclasses should implement:
-    - create(released=None): Create data and indices, optionally on a released table
+    - create(): Create test data/indices with current Lance version
     - check_read(): Verify data can be read correctly
     - check_write(): Verify data can be written/modified
     """
@@ -147,27 +158,16 @@ class UpgradeDowngradeTest:
     #: version string.
     _running_in_old_venv: bool = False
 
-    def write_dataset(self, data, released, **options):
-        """Use a released table for downgrade tests that need an older writer."""
-        from .util import safe_data_storage_version
+    write_dataset = staticmethod(lance.write_dataset)
 
-        if "data_storage_version" not in options:
-            options["data_storage_version"] = safe_data_storage_version(
-                self.compat_version
-            )
-        if released is None:
-            return lance.write_dataset(data, self.path, **options)
+    def create_for_downgrade(self, released):
+        # Scope the writer to this fixture. The executor cannot be pickled
+        # with the test object when check_read and check_write run later.
+        writer = partial(write_legacy_dataset, released)
+        with patch.object(self, "write_dataset", writer):
+            self.create()
 
-        # A fresh current table's UUID would fence older writers before they
-        # exercise the index or file format being tested. Start its history
-        # with the release, then write all data and indices with current Lance.
-        # The legacy dictionary encoder needs a batch with dictionary values.
-        legacy = options.get("data_storage_version") == "0.1"
-        seed = data.slice(0, 1) if legacy else data.schema.empty_table()
-        released.execute_method(_DatasetSeed(self.path, seed, options), "create")
-        return lance.write_dataset(data, self.path, mode="overwrite", **options)
-
-    def create(self, released=None):
+    def create(self):
         pass
 
     def check_read(self):
@@ -236,8 +236,7 @@ def compat_test(min_version: str = "0.16.0"):
        writes with current version, reads with old version.
 
     The test class should inherit from UpgradeDowngradeTest and implement:
-    - create(released=None): Write data, passing released to write_dataset
-      when the older client needs to modify the table
+    - create(): Write data with the current Lance version
     - check_read(): Verify data can be read
     - check_write(): Verify data can be written
 
@@ -258,7 +257,7 @@ def compat_test(min_version: str = "0.16.0"):
             self.path = path
             self.file_version = file_version
 
-        def create(self, released=None):
+        def create(self):
             # Write data
             pass
 
@@ -382,8 +381,9 @@ def test_func({sig_params}):
             "downgrade compatibility is intentionally unsupported for this test"
         )
     venv = venv_factory.get_venv(version)
+    # Current version: create data
     with _temporary_env(obj.current_env("create")):
-        obj.create(venv)
+        obj.create_for_downgrade(venv)
     # Old version: verify can read
     if not obj.skip_read_after_current_write(version):
         venv.execute_method(obj, "check_read", obj.compat_env(version, "check_read"))
