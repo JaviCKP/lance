@@ -1519,12 +1519,7 @@ mod tests {
 
     #[test]
     fn commit_rejects_a_change_in_uuid_presence() {
-        let legacy = Manifest::new(
-            Default::default(),
-            Default::default(),
-            Default::default(),
-            Default::default(),
-        );
+        let legacy = Manifest::try_from(pb::Manifest::default()).unwrap();
         let mut identified = legacy.clone();
         identified.table_uuid = Some(Uuid::new_v4());
         assert!(ensure_same_table(&legacy, &legacy).is_ok());

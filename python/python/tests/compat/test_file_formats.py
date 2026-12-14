@@ -329,7 +329,7 @@ class BasicTypes2_1(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self):
+    def create(self, released=None):
         batch = build_basic_types()
         with LanceFileWriter(
             str(self.path), version="2.1", schema=batch.schema
@@ -355,7 +355,7 @@ class BasicTypes2_2(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self):
+    def create(self, released=None):
         batch = build_basic_types()
         with LanceFileWriter(
             str(self.path), version="2.2", schema=batch.schema
@@ -392,7 +392,7 @@ class FileCompat(UpgradeDowngradeTest):
         self.data_factory = data_factory
         self.name = name
 
-    def create(self):
+    def create(self, released=None):
         """Create Lance file with test data."""
         batch = self.data_factory()
         with LanceFileWriter(
@@ -421,9 +421,9 @@ class BasicTypesLegacy(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self):
+    def create(self, released=None):
         batch = build_basic_types()
-        self.write_dataset(batch, data_storage_version="0.1")
+        self.write_dataset(batch, released, data_storage_version="0.1")
 
     def check_read(self):
         ds = lance.dataset(self.path)

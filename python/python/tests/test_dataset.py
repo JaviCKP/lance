@@ -9289,6 +9289,8 @@ def test_mixed_version_mutations_preserve_data(tmp_path: Path, versions, mode):
     dataset = lance.write_dataset(
         data.slice(0, 4), uri, max_rows_per_file=2, data_storage_version=versions[0]
     )
+    table_uuid = dataset.uuid()
+    assert table_uuid is not None
     _assert_mixed_version_reads(lance.dataset(uri), data.slice(0, 4))
     dataset = lance.write_dataset(
         data.slice(4),
@@ -9356,7 +9358,9 @@ def test_mixed_version_mutations_preserve_data(tmp_path: Path, versions, mode):
         compaction_mode=mode,
     )
     assert len(dataset.get_fragments()) == 1
-    _assert_mixed_version_reads(lance.dataset(uri), expected)
+    reopened = lance.dataset(uri)
+    assert reopened.uuid() == table_uuid
+    _assert_mixed_version_reads(reopened, expected)
 
 
 @pytest.mark.parametrize("copy_kind", ["shallow_clone", "deep_clone", "branch"])
@@ -13628,6 +13632,8 @@ def test_table_metadata_updates(tmp_path: Path):
     arr = pa.array([1, 2, 3])
     tbl = pa.table({"a": arr})
     ds = lance.write_dataset(tbl, tmp_path)
+    table_uuid = ds.uuid()
+    assert table_uuid is not None
 
     # Test incremental updates
     ds.update_metadata({"key1": "value1", "key2": "value2"})
@@ -13652,6 +13658,7 @@ def test_table_metadata_updates(tmp_path: Path):
 
     # Test full replacement
     ds.update_metadata({"new_key": "new_value"}, replace=True)
+    assert ds.uuid() == table_uuid
     metadata = ds.metadata
     assert metadata == {"new_key": "new_value"}  # All previous keys gone
 

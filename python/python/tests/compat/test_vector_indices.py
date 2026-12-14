@@ -32,7 +32,7 @@ class PqVectorIndex(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self):
+    def create(self, released=None):
         """Create dataset with PQ vector index."""
         shutil.rmtree(self.path, ignore_errors=True)
         ndims = 32
@@ -47,10 +47,7 @@ class PqVectorIndex(UpgradeDowngradeTest):
             }
         )
 
-        dataset = self.write_dataset(
-            data,
-            data_storage_version=safe_data_storage_version(self.compat_version),
-        )
+        dataset = self.write_dataset(data, released)
         dataset.create_index(
             "vec",
             "IVF_PQ",
@@ -111,7 +108,7 @@ class HnswPqVectorIndex(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self):
+    def create(self, released=None):
         """Create dataset with IVF_HNSW_PQ vector index."""
         shutil.rmtree(self.path, ignore_errors=True)
         ndims = 32
@@ -126,10 +123,7 @@ class HnswPqVectorIndex(UpgradeDowngradeTest):
             }
         )
 
-        dataset = self.write_dataset(
-            data,
-            data_storage_version=safe_data_storage_version(self.compat_version),
-        )
+        dataset = self.write_dataset(data, released)
         dataset.create_index(
             "vec",
             "IVF_HNSW_PQ",
@@ -191,7 +185,7 @@ class HnswSqVectorIndex(UpgradeDowngradeTest):
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self):
+    def create(self, released=None):
         """Create dataset with IVF_HNSW_SQ vector index."""
         shutil.rmtree(self.path, ignore_errors=True)
         ndims = 32
@@ -206,10 +200,7 @@ class HnswSqVectorIndex(UpgradeDowngradeTest):
             }
         )
 
-        dataset = self.write_dataset(
-            data,
-            data_storage_version=safe_data_storage_version(self.compat_version),
-        )
+        dataset = self.write_dataset(data, released)
         dataset.create_index(
             "vec",
             "IVF_HNSW_SQ",
@@ -282,7 +273,7 @@ class IvfRqVectorIndex(UpgradeDowngradeTest):
     def skip_write_after_current_write(self, version: str) -> bool:
         return True
 
-    def create(self):
+    def create(self, released=None):
         """Create dataset with IVF_RQ vector index."""
         shutil.rmtree(self.path, ignore_errors=True)
         ndims = 32
@@ -366,7 +357,7 @@ class IvfHnswRqVectorIndex(UpgradeDowngradeTest):
     def _release_supports_index(self) -> bool:
         return Version(self.compat_version) >= Version("15.0.0")
 
-    def create(self):
+    def create(self, released=None):
         shutil.rmtree(self.path, ignore_errors=True)
         vecs = pc.random(32 * 512, initializer=7).cast(pa.float32())
         data = pa.table(

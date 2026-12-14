@@ -15,7 +15,6 @@ use std::vec;
 use crate::Dataset;
 use crate::dataset::builder::DatasetBuilder;
 use crate::dataset::cleanup::CleanupPolicyBuilder;
-use crate::dataset::optimize::{CompactionOptions, compact_files};
 use crate::dataset::transaction::{Operation, Transaction};
 use crate::dataset::{
     AutoCleanupParams, DatasetRuntimeConfig, MergeInsertBuilder, NewColumnTransform,
@@ -2253,37 +2252,6 @@ async fn test_fragment_id_never_reset() {
     assert_eq!(dataset.get_fragments()[0].id(), 3);
     assert_eq!(dataset.get_fragments()[1].id(), 4);
     assert_eq!(dataset.manifest.max_fragment_id(), Some(4));
-}
-
-#[tokio::test]
-async fn table_uuid_survives_compaction_and_metadata_replacement() {
-    let dir = TempStrDir::default();
-    let data = gen_batch()
-        .col("i", array::step::<Int32Type>())
-        .into_reader_rows(RowCount::from(4), BatchCount::from(1));
-    let mut ds = Dataset::write(
-        data,
-        dir.as_str(),
-        Some(WriteParams {
-            max_rows_per_file: 2,
-            ..Default::default()
-        }),
-    )
-    .await
-    .unwrap();
-    let uuid = ds.uuid().unwrap();
-    ds.update_metadata([("key", "value")])
-        .replace()
-        .await
-        .unwrap();
-    let metrics = compact_files(&mut ds, CompactionOptions::default(), None)
-        .await
-        .unwrap();
-    assert_eq!(metrics.fragments_removed, 2);
-    assert_eq!(
-        Dataset::open(dir.as_str()).await.unwrap().uuid(),
-        Some(uuid)
-    );
 }
 
 #[tokio::test]

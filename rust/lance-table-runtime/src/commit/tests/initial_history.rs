@@ -422,11 +422,14 @@ async fn local_initial_reports_durability_error_without_reclaiming() {
     );
 }
 
-#[derive(Debug)]
-struct AlternateSchemeThenConflict;
+#[derive(Debug, Clone, Copy)]
+enum PublishThenConflict {
+    AlternateScheme,
+    MissingTableUuid,
+}
 
 #[lance_derive::async_trait]
-impl CommitHandler for AlternateSchemeThenConflict {
+impl CommitHandler for PublishThenConflict {
     fn is_manifest_write_once(&self) -> bool {
         true
     }
@@ -442,6 +445,13 @@ impl CommitHandler for AlternateSchemeThenConflict {
         transaction: Option<lance_table::format::Transaction>,
     ) -> Result<ManifestLocation, CommitError> {
         assert_eq!(scheme, ManifestNamingScheme::V2);
+        let scheme = match self {
+            Self::AlternateScheme => ManifestNamingScheme::V1,
+            Self::MissingTableUuid => {
+                manifest.table_uuid = None;
+                scheme
+            }
+        };
         ConditionalPutCommitHandler
             .commit(
                 manifest,
@@ -449,7 +459,7 @@ impl CommitHandler for AlternateSchemeThenConflict {
                 base_path,
                 store,
                 writer,
-                ManifestNamingScheme::V1,
+                scheme,
                 transaction,
             )
             .await?;
@@ -457,13 +467,18 @@ impl CommitHandler for AlternateSchemeThenConflict {
     }
 }
 
+#[rstest::rstest]
+#[case::alternate_scheme(PublishThenConflict::AlternateScheme)]
+#[case::missing_table_uuid(PublishThenConflict::MissingTableUuid)]
 #[tokio::test]
-async fn local_initial_custom_conflict_keeps_the_published_files() {
+async fn local_initial_custom_conflict_keeps_the_published_files(
+    #[case] handler: PublishThenConflict,
+) {
     let directory = tempfile::tempdir().unwrap();
     let uri = directory.path().to_str().unwrap();
     let error = InsertBuilder::new(uri)
         .with_params(&WriteParams {
-            commit_handler: Some(Arc::new(AlternateSchemeThenConflict)),
+            commit_handler: Some(Arc::new(handler)),
             enable_v2_manifest_paths: true,
             ..Default::default()
         })
@@ -471,8 +486,13 @@ async fn local_initial_custom_conflict_keeps_the_published_files() {
         .await
         .unwrap_err();
     assert!(error.is_commit_status_unknown(), "{error}");
-    let reopened = read_winner(uri, 1, &[11]).await;
-    assert!(reopened.read_transaction().await.unwrap().is_some());
+    if matches!(handler, PublishThenConflict::AlternateScheme) {
+        let reopened = read_winner(uri, 1, &[11]).await;
+        assert!(reopened.read_transaction().await.unwrap().is_some());
+    } else {
+        let error = Table::open(uri).await.unwrap_err();
+        assert!(error.to_string().contains("table_uuid"), "{error}");
+    }
     assert_eq!(attached_manifest_count(directory.path()), 1);
     assert_eq!(
         fs::read_dir(directory.path().join("_transactions"))

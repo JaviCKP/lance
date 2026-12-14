@@ -761,38 +761,6 @@ async fn conditional_commit_checks_rewritten_manifest(
 }
 
 #[tokio::test]
-async fn recovery_rejects_invalid_table_uuid() {
-    let table = test_commit_table(2, 1).await;
-    let transaction = table.read_transaction().await.unwrap().unwrap();
-    let mut manifest = table.manifest.as_ref().clone();
-    manifest.table_uuid = None;
-    write_manifest_file_to_path(
-        &table.state.object_store,
-        &mut manifest,
-        None,
-        &table.manifest_location().path,
-        Some(
-            lance_table::format::pb::Transaction::try_from(&transaction)
-                .unwrap()
-                .into(),
-        ),
-    )
-    .await
-    .unwrap();
-    let outcome = super::publish::verify_commit_outcome(
-        &table.state.object_store,
-        table.state.commit_handler.as_ref(),
-        &table.state.base,
-        1,
-        None,
-        &transaction,
-        None,
-    )
-    .await;
-    assert!(matches!(outcome, super::publish::CommitOutcome::Unknown));
-}
-
-#[tokio::test]
 async fn standalone_manifest_conflict_rebase_and_retry() {
     let initial = test_commit_table(2, 1).await;
     let staged = append_transaction(&initial, "staged.lance", &[3, 4]).await;

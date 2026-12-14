@@ -135,7 +135,7 @@ class UpgradeDowngradeTest:
     """Base class for compatibility tests.
 
     Subclasses should implement:
-    - create(): Create test data/indices with current Lance version
+    - create(released=None): Create data and indices, optionally on a released table
     - check_read(): Verify data can be read correctly
     - check_write(): Verify data can be written/modified
     """
@@ -146,11 +146,15 @@ class UpgradeDowngradeTest:
     #: running this" must read this flag, not infer the runtime role from a
     #: version string.
     _running_in_old_venv: bool = False
-    _released_writer = None
 
-    def write_dataset(self, data, *, released=None, **options):
-        """Write the fixture's data with the runtime under test."""
-        released = released or self._released_writer
+    def write_dataset(self, data, released, **options):
+        """Use a released table for downgrade tests that need an older writer."""
+        from .util import safe_data_storage_version
+
+        if "data_storage_version" not in options:
+            options["data_storage_version"] = safe_data_storage_version(
+                self.compat_version
+            )
         if released is None:
             return lance.write_dataset(data, self.path, **options)
 
@@ -163,7 +167,7 @@ class UpgradeDowngradeTest:
         released.execute_method(_DatasetSeed(self.path, seed, options), "create")
         return lance.write_dataset(data, self.path, mode="overwrite", **options)
 
-    def create(self):
+    def create(self, released=None):
         pass
 
     def check_read(self):
@@ -232,7 +236,8 @@ def compat_test(min_version: str = "0.16.0"):
        writes with current version, reads with old version.
 
     The test class should inherit from UpgradeDowngradeTest and implement:
-    - create(): Write data with the current Lance version
+    - create(released=None): Write data, passing released to write_dataset
+      when the older client needs to modify the table
     - check_read(): Verify data can be read
     - check_write(): Verify data can be written
 
@@ -253,7 +258,7 @@ def compat_test(min_version: str = "0.16.0"):
             self.path = path
             self.file_version = file_version
 
-        def create(self):
+        def create(self, released=None):
             # Write data
             pass
 
@@ -377,11 +382,8 @@ def test_func({sig_params}):
             "downgrade compatibility is intentionally unsupported for this test"
         )
     venv = venv_factory.get_venv(version)
-    # Only the setup runs with access to the subprocess executor.
-    obj._released_writer = venv
     with _temporary_env(obj.current_env("create")):
-        obj.create()
-    del obj._released_writer
+        obj.create(venv)
     # Old version: verify can read
     if not obj.skip_read_after_current_write(version):
         venv.execute_method(obj, "check_read", obj.compat_env(version, "check_read"))
