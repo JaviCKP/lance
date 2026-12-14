@@ -15,9 +15,12 @@ import re
 import sys
 import urllib.request
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import lance
+import pyarrow as pa
 import pytest
 from packaging.version import InvalidVersion, Version
 
@@ -118,6 +121,16 @@ def compat_versions() -> List[str]:
     return recent_major_versions(3)
 
 
+@dataclass
+class _DatasetSeed:
+    path: Path
+    data: pa.Table
+    options: dict[str, Any]
+
+    def create(self):
+        lance.write_dataset(self.data, self.path, **self.options)
+
+
 class UpgradeDowngradeTest:
     """Base class for compatibility tests.
 
@@ -133,6 +146,22 @@ class UpgradeDowngradeTest:
     #: running this" must read this flag, not infer the runtime role from a
     #: version string.
     _running_in_old_venv: bool = False
+    _released_writer = None
+
+    def write_dataset(self, data, *, released=None, **options):
+        """Write the fixture's data with the runtime under test."""
+        released = released or self._released_writer
+        if released is None:
+            return lance.write_dataset(data, self.path, **options)
+
+        # A fresh current table's UUID would fence older writers before they
+        # exercise the index or file format being tested. Start its history
+        # with the release, then write all data and indices with current Lance.
+        # The legacy dictionary encoder needs a batch with dictionary values.
+        legacy = options.get("data_storage_version") == "0.1"
+        seed = data.slice(0, 1) if legacy else data.schema.empty_table()
+        released.execute_method(_DatasetSeed(self.path, seed, options), "create")
+        return lance.write_dataset(data, self.path, mode="overwrite", **options)
 
     def create(self):
         pass
@@ -347,11 +376,13 @@ def test_func({sig_params}):
         pytest.skip(
             "downgrade compatibility is intentionally unsupported for this test"
         )
-    # Current version: create data
+    venv = venv_factory.get_venv(version)
+    # Only the setup runs with access to the subprocess executor.
+    obj._released_writer = venv
     with _temporary_env(obj.current_env("create")):
         obj.create()
+    del obj._released_writer
     # Old version: verify can read
-    venv = venv_factory.get_venv(version)
     if not obj.skip_read_after_current_write(version):
         venv.execute_method(obj, "check_read", obj.compat_env(version, "check_read"))
     if not obj.skip_write_after_current_write(version):

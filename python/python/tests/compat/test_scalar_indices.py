@@ -94,9 +94,8 @@ class BTreeIndex(UpgradeDowngradeTest):
                 "btree": pa.array(range(1000)),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
         )
@@ -191,9 +190,8 @@ class BTreeRowAddressDomainIndex(UpgradeDowngradeTest):
                 "btree": pa.array(range(1000)),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
             enable_stable_row_ids=True,
@@ -287,9 +285,8 @@ class BTreeRowIdDomainIndex(UpgradeDowngradeTest):
                 "btree": pa.array(range(1000)),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
         )
@@ -358,9 +355,8 @@ class BitmapLabelListIndex(UpgradeDowngradeTest):
                 "label_list": pa.array([[f"label{i}"] for i in range(1000)]),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
         )
@@ -449,9 +445,8 @@ class BitmapRowAddressDomainIndex(UpgradeDowngradeTest):
                 "bitmap": pa.array(range(1000)),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
             enable_stable_row_ids=True,
@@ -541,9 +536,8 @@ class BitmapRowIdDomainIndex(UpgradeDowngradeTest):
                 "bitmap": pa.array(range(1000)),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
         )
@@ -637,9 +631,8 @@ class LabelListRowAddressDomainIndex(UpgradeDowngradeTest):
                 "label_list": pa.array([[f"label{i}"] for i in range(1000)]),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
             enable_stable_row_ids=True,
@@ -732,9 +725,8 @@ class LabelListRowIdDomainIndex(UpgradeDowngradeTest):
                 "label_list": pa.array([[f"label{i}"] for i in range(1000)]),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
         )
@@ -801,9 +793,8 @@ class NgramIndex(UpgradeDowngradeTest):
                 "ngram": pa.array([f"word{i}" for i in range(1000)]),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
         )
@@ -882,9 +873,8 @@ class NgramRowAddressDomainIndex(UpgradeDowngradeTest):
                 "ngram": pa.array([f"word{i}" for i in range(1000)]),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
             enable_stable_row_ids=True,
@@ -970,9 +960,8 @@ class ZonemapBloomfilterIndex(UpgradeDowngradeTest):
                 "bloomfilter": pa.array(range(1000)),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
         )
@@ -1211,9 +1200,8 @@ class JsonIndex(UpgradeDowngradeTest):
                 "json": pa.array([f'{{"val": {i}}}' for i in range(1000)], pa.json_()),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
         )
@@ -1294,9 +1282,8 @@ class JsonRowAddressDomainIndex(UpgradeDowngradeTest):
                 "json": pa.array([f'{{"val": {i}}}' for i in range(1000)], pa.json_()),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
             enable_stable_row_ids=True,
@@ -1378,9 +1365,8 @@ class FtsIndex(UpgradeDowngradeTest):
                 ),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
         )
@@ -1581,7 +1567,7 @@ def test_fts_covering_with_older_writers(
 
 def run_fts_covering_old_writer_case(old, tmp_path, covered=True):
     case = CoveredFtsIndex(tmp_path / "data.lance")
-    ds = lance.write_dataset(
+    ds = case.write_dataset(
         pa.table(
             {
                 "text": ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"],
@@ -1595,7 +1581,7 @@ def run_fts_covering_old_writer_case(old, tmp_path, covered=True):
                 ],
             }
         ),
-        case.path,
+        released=old,
         max_rows_per_file=1,
         data_storage_version="2.1",
     )
@@ -1661,7 +1647,8 @@ def test_v15_update_with_row_address_fts_covering(
     venv_factory, tmp_path, update_payload
 ):
     case = CoveredFtsIndex(tmp_path / "data.lance")
-    ds = lance.write_dataset(
+    old = venv_factory.get_venv("15.0.0")
+    ds = case.write_dataset(
         pa.table(
             {
                 "text": ["other", "needle", "third"],
@@ -1669,14 +1656,13 @@ def test_v15_update_with_row_address_fts_covering(
                 "other": [0, 1, 2],
             }
         ),
-        case.path,
+        released=old,
         enable_stable_row_ids=True,
         max_rows_per_file=1,
         data_storage_version="2.1",
     )
     ds.create_scalar_index("text", "FTS", covering_columns=["business_id"])
     original_version = ds.version
-    old = venv_factory.get_venv("15.0.0")
     old.execute_method(case, "read_v4_with_older_reader")
     old.execute_method(
         case, "update_identifier" if update_payload else "update_unindexed_field"
@@ -1774,9 +1760,8 @@ class InvertedRowAddressDomainIndex(UpgradeDowngradeTest):
                 ),
             }
         )
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             max_rows_per_file=100,
             data_storage_version=safe_data_storage_version(self.compat_version),
             enable_stable_row_ids=True,

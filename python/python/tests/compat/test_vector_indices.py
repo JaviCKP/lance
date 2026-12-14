@@ -47,9 +47,8 @@ class PqVectorIndex(UpgradeDowngradeTest):
             }
         )
 
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             data_storage_version=safe_data_storage_version(self.compat_version),
         )
         dataset.create_index(
@@ -127,9 +126,8 @@ class HnswPqVectorIndex(UpgradeDowngradeTest):
             }
         )
 
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             data_storage_version=safe_data_storage_version(self.compat_version),
         )
         dataset.create_index(
@@ -208,9 +206,8 @@ class HnswSqVectorIndex(UpgradeDowngradeTest):
             }
         )
 
-        dataset = lance.write_dataset(
+        dataset = self.write_dataset(
             data,
-            self.path,
             data_storage_version=safe_data_storage_version(self.compat_version),
         )
         dataset.create_index(

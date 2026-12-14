@@ -62,6 +62,32 @@ def test_bounded_dictionary_released_reader(
     venv_factory.get_venv("14.0.3").execute_method(case, "read_released")
 
 
+class TableUuidCompatibility:
+    def __init__(self, path: Path):
+        self.path = path
+
+    def check_released(self):
+        ds = lance.dataset(self.path)
+        assert ds.to_table()["value"].to_pylist() == [1, 2]
+        with pytest.raises(OSError, match="cannot be written by this version"):
+            ds.insert(pa.table({"value": [3]}))
+        with pytest.raises(OSError, match="cannot be written by this version"):
+            ds.optimize.compact_files()
+
+
+@pytest.mark.compat
+def test_table_uuid_released_writer(venv_factory, tmp_path):
+    case = TableUuidCompatibility(tmp_path / "uuid.lance")
+    ds = lance.write_dataset(
+        pa.table({"value": [1, 2]}), case.path, max_rows_per_file=1
+    )
+    assert ds.uuid() is not None
+    venv_factory.get_venv("15.0.0").execute_method(case, "check_released")
+    reopened = lance.dataset(case.path, session=lance.Session())
+    assert reopened.version == ds.version
+    assert reopened.uuid() == ds.uuid()
+
+
 class RetentionCleanupCompatibility:
     def __init__(self, path: Path):
         self.path = path
@@ -173,13 +199,13 @@ def test_released_legacy_interval_does_not_block_upgraded_writes(
     assert dataset.to_table()["value"].to_pylist() == [3, 3, 3, 3, 100]
 
 
-class ManagedBlobCompatibility:
+class ManagedBlobCompatibility(UpgradeDowngradeTest):
     """Methods run in released clients through the existing compat venv runner."""
 
     def __init__(self, path: Path):
         self.path = path
 
-    def create(self):
+    def create(self, released=None):
         field = lance.blob_field("blob").with_metadata(
             {
                 "lance-encoding:blob-inline-size-threshold": "8",
@@ -190,9 +216,9 @@ class ManagedBlobCompatibility:
             [lance.blob_array([b"p" * 16, b"d" * 32, None, b""])],
             schema=pa.schema([field]),
         )
-        lance.write_dataset(
+        self.write_dataset(
             table,
-            self.path,
+            released=released,
             data_storage_version="2.2",
             max_rows_per_file=2,
             max_rows_per_group=2,
@@ -233,8 +259,8 @@ def test_default_blob_writes_and_compaction_remain_compatible(
     venv_factory, tmp_path, version
 ):
     case = ManagedBlobCompatibility(tmp_path / "blobs.lance")
-    case.create()
     released = venv_factory.get_venv(version)
+    case.create(released)
     released.execute_method(case, "check_unflagged")
     dataset = lance.dataset(case.path)
     dataset.optimize.compact_files(
@@ -397,7 +423,7 @@ class BasicTypesLegacy(UpgradeDowngradeTest):
 
     def create(self):
         batch = build_basic_types()
-        lance.write_dataset(batch, self.path, data_storage_version="0.1")
+        self.write_dataset(batch, data_storage_version="0.1")
 
     def check_read(self):
         ds = lance.dataset(self.path)
