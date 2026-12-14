@@ -31,6 +31,7 @@ use uuid::Uuid;
 use crate::Table;
 use crate::caches::{IndexMetadataKey, ManifestTransactionKey};
 use crate::frag_reuse::history::{ReadSnapshot, validate_frag_reuse_history};
+use crate::manifest::etags_match;
 
 use super::conflict_resolver::{self, AppendIdempotencyKey, TransactionRebase};
 use super::index::{
@@ -44,7 +45,8 @@ use super::publish::{
 };
 use super::retry::{default_commit_retry_timeout, maybe_timeout, timeout_error};
 use super::transactions::{
-    TransactionReadSource, cache_catch_up_transaction, load_and_sort_new_transactions_with_location,
+    TransactionReadSource, cache_catch_up_transaction,
+    load_and_sort_new_transactions_with_location, validate_manifest_location,
 };
 use super::{CommitHooks, CommitIndexHook, CommitLifecycleHook};
 
@@ -609,17 +611,29 @@ async fn validate_commit_location(
             ),
         });
     }
+    let base = dataset.manifest_location();
+    // The only supported in-place migration is V1 to V2.
+    if base.naming_scheme == ManifestNamingScheme::V2
+        && location.naming_scheme == ManifestNamingScheme::V1
+    {
+        return Err(Error::RefConflict {
+            message: format!(
+                "Cannot verify table identity: manifest naming changed from V2 to V1 at version {}",
+                location.version
+            ),
+        });
+    }
     // ETags are comparable only for the same object. A rewrite can change
     // the ETag without changing the table, so confirm against the stored UUID.
-    let base = dataset.manifest_location();
     if location.version == dataset.version_id()
         && location.path == base.path
         && let (Some(previous), Some(current)) = (&base.e_tag, &location.e_tag)
         && strong_etag(previous)
         && strong_etag(current)
-        && previous != current
+        && !etags_match(object_store.scheme(), previous, current)
     {
         let head = read_manifest(object_store, &location.path, location.size).await?;
+        validate_manifest_location(dataset, location, &head)?;
         ensure_can_write_manifest(&head)?;
         ensure_same_table(&dataset.manifest, &head)?;
     }
@@ -1502,6 +1516,22 @@ mod tests {
     use lance_table::transaction::RewrittenIndex;
     use lance_table::transaction::action::{CompositeOperation, UserStep};
     use roaring::RoaringBitmap;
+
+    #[test]
+    fn commit_rejects_a_change_in_uuid_presence() {
+        let legacy = Manifest::new(
+            Default::default(),
+            Default::default(),
+            Default::default(),
+            Default::default(),
+        );
+        let mut identified = legacy.clone();
+        identified.table_uuid = Some(Uuid::new_v4());
+        assert!(ensure_same_table(&legacy, &legacy).is_ok());
+        assert!(ensure_same_table(&legacy, &identified).is_err());
+        assert!(ensure_same_table(&identified, &legacy).is_err());
+    }
+
     fn test_index_metadata(uuid: Uuid, base_id: Option<u32>) -> IndexMetadata {
         IndexMetadata {
             uuid,

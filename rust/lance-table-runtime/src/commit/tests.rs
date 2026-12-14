@@ -25,7 +25,7 @@ use lance_table::format::{
 };
 use lance_table::io::commit::{
     CommitConfig, CommitError, CommitHandler, ConditionalPutCommitHandler, ManifestLocation,
-    ManifestNamingScheme, ManifestWriter, migrate_scheme_to_v2,
+    ManifestNamingScheme, ManifestWriter, migrate_scheme_to_v2, write_manifest_file_to_path,
 };
 use lance_table::io::manifest::{read_manifest, read_manifest_indexes};
 use lance_table::system_index::frag_reuse::{
@@ -676,32 +676,35 @@ async fn standalone_strict_overwrite_after_migration_with_pruned_history() {
 }
 
 #[rstest::rstest]
-#[case::same_version(1, 1, false)]
-#[case::rollback(2, 1, false)]
-#[case::rebase(1, 2, false)]
-#[case::conditional(1, 1, true)]
+#[case::same_version(1, 1, false, true)]
+#[case::rollback(2, 1, false, true)]
+#[case::rebase(1, 2, false, true)]
+#[case::conditional(1, 1, true, true)]
+#[case::v2_to_v1(1, 1, false, false)]
 #[tokio::test]
 async fn stale_writer_cannot_commit_to_recreated_table(
     #[case] read_version: u64,
     #[case] replacement_version: u64,
     #[case] conditional: bool,
+    #[case] replacement_v2: bool,
 ) {
-    let params = WriteParams {
+    let mut params = WriteParams {
         mode: WriteMode::Append,
         session: Some(Arc::default()),
         ..Default::default()
     };
-    let insert = || InsertBuilder::new("memory://").with_params(&params);
-    let create = async |version| {
+    let create = async |version, params: &WriteParams| {
+        let insert = || InsertBuilder::new("memory://").with_params(params);
         let mut table = insert().execute(vec![initial_batch(1)]).await.unwrap();
         if version == 2 {
             table = insert().execute(vec![initial_batch(2)]).await.unwrap();
         }
         table
     };
-    let stale = create(read_version).await;
+    let stale = create(read_version, &params).await;
     assert_eq!(stale.version_id(), read_version);
-    let transaction = insert()
+    let transaction = InsertBuilder::new("memory://")
+        .with_params(&params)
         .execute_uncommitted(vec![initial_batch(3)])
         .await
         .unwrap();
@@ -711,7 +714,8 @@ async fn stale_writer_cannot_commit_to_recreated_table(
         .remove_dir_all(stale.state.base.clone())
         .await
         .unwrap();
-    let replacement = create(replacement_version).await;
+    params.enable_v2_manifest_paths = replacement_v2;
+    let replacement = create(replacement_version, &params).await;
     assert_ne!(stale.manifest.table_uuid, replacement.manifest.table_uuid);
     let mut builder = CommitBuilder::new(Arc::new(stale));
     if conditional {
@@ -724,6 +728,68 @@ async fn stale_writer_cannot_commit_to_recreated_table(
         replacement.latest_version_id().await.unwrap(),
         replacement_version
     );
+}
+
+#[rstest::rstest]
+#[case::wrong_version(2, None)]
+#[case::wrong_branch(1, Some("other"))]
+#[tokio::test]
+async fn conditional_commit_checks_rewritten_manifest(
+    #[case] version: u64,
+    #[case] branch: Option<&str>,
+) {
+    let table = test_commit_table(2, 1).await;
+    let transaction = append_transaction(&table, "staged.lance", &[2]).await;
+    let mut rewritten = table.manifest.as_ref().clone();
+    rewritten.version = version;
+    rewritten.branch = branch.map(str::to_owned);
+    write_manifest_file_to_path(
+        &table.state.object_store,
+        &mut rewritten,
+        None,
+        &table.manifest_location().path,
+        None,
+    )
+    .await
+    .unwrap();
+    let error = CommitBuilder::new(Arc::new(table))
+        .with_expected_latest_version(1)
+        .execute(transaction)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::CorruptFile { .. }), "{error}");
+}
+
+#[tokio::test]
+async fn recovery_rejects_invalid_table_uuid() {
+    let table = test_commit_table(2, 1).await;
+    let transaction = table.read_transaction().await.unwrap().unwrap();
+    let mut manifest = table.manifest.as_ref().clone();
+    manifest.table_uuid = None;
+    write_manifest_file_to_path(
+        &table.state.object_store,
+        &mut manifest,
+        None,
+        &table.manifest_location().path,
+        Some(
+            lance_table::format::pb::Transaction::try_from(&transaction)
+                .unwrap()
+                .into(),
+        ),
+    )
+    .await
+    .unwrap();
+    let outcome = super::publish::verify_commit_outcome(
+        &table.state.object_store,
+        table.state.commit_handler.as_ref(),
+        &table.state.base,
+        1,
+        None,
+        &transaction,
+        None,
+    )
+    .await;
+    assert!(matches!(outcome, super::publish::CommitOutcome::Unknown));
 }
 
 #[tokio::test]

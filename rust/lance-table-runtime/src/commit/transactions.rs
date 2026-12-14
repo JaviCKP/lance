@@ -170,21 +170,25 @@ async fn read_catch_up_manifest(
         prefetch_indices,
     )
     .await?;
-    if sections.manifest.version != location.version
-        || sections.manifest.branch != dataset.manifest.branch
-    {
+    validate_manifest_location(dataset, location, &sections.manifest)?;
+    Ok(sections)
+}
+
+pub(super) fn validate_manifest_location(
+    dataset: &Table,
+    location: &ManifestLocation,
+    manifest: &Manifest,
+) -> Result<()> {
+    if manifest.version != location.version || manifest.branch != dataset.manifest.branch {
         return Err(Error::corrupt_file(
             location.path.clone(),
             format!(
                 "expected {:?}@{}, found {:?}@{}",
-                dataset.manifest.branch,
-                location.version,
-                sections.manifest.branch,
-                sections.manifest.version
+                dataset.manifest.branch, location.version, manifest.branch, manifest.version
             ),
         ));
     }
-    Ok(sections)
+    Ok(())
 }
 
 /// Read a historical parent from the active commit store, without using the
