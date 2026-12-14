@@ -27,7 +27,9 @@ use super::publish::{
     write_manifest_file_for_transaction, write_transaction_file,
 };
 use super::retry::{maybe_timeout, timeout_error};
-use super::transaction::{build_config_for_attempt, finish_built_manifest, prepare_attempt};
+use super::transaction::{
+    build_config_for_attempt, finish_built_manifest, prepare_attempt, validate_commit_location,
+};
 use super::{CommitHooks, CommitTransactionOptions};
 
 async fn do_commit_detached_transaction(
@@ -175,6 +177,10 @@ async fn do_commit_detached_transaction(
         // while keeping its UUID, so anything it narrowed loses its position.
         Box::pin(async {
             let checked = async {
+                let latest = commit_handler
+                    .resolve_latest_location(&dataset.state.base, object_store)
+                    .await?;
+                validate_commit_location(dataset, object_store, &latest).await?;
                 let recovered = finalize_index_coverage(
                     dataset,
                     &transaction.operation,

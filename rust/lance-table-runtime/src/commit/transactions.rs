@@ -15,7 +15,7 @@ use lance_io::traits::Reader;
 use lance_io::utils::read_message;
 use lance_table::feature_flags::ensure_can_read_manifest;
 use lance_table::format::{IndexMetadata, Manifest, pb};
-use lance_table::io::commit::{ManifestLocation, ManifestNamingScheme};
+use lance_table::io::commit::ManifestLocation;
 use lance_table::transaction::Transaction;
 
 use crate::Table;
@@ -425,18 +425,13 @@ fn load_new_transactions(
     dataset: &Table,
     source: TransactionReadSource,
 ) -> NewTransactionResult<'_> {
-    // Include the current V1 version so even an up-to-date writer can observe
-    // migration without a second listing. Only newer transactions are loaded.
+    // Include the read version so an up-to-date writer can verify its generation
+    // and observe naming migrations without a second listing.
     // On non-lexically-ordered stores the hint still avoids an O(n) listing.
     let io_parallelism = dataset.state.object_store.as_ref().io_parallelism();
     // Both stages must poll their input even when the store permits only one I/O.
     let stage_parallelism = (io_parallelism / 2).max(1);
-    let since_version = if dataset.state.manifest_location.naming_scheme == ManifestNamingScheme::V1
-    {
-        dataset.manifest.version.saturating_sub(1)
-    } else {
-        dataset.manifest.version
-    };
+    let since_version = dataset.manifest.version.saturating_sub(1);
     let (location_tx, location_rx) = tokio::sync::oneshot::channel();
     let mut location_tx = Some(location_tx);
     let locations = dataset
@@ -514,8 +509,7 @@ pub async fn load_and_sort_new_transactions(
 }
 
 /// Also return the first authoritative location observed by the listing.
-/// It can be the current version after migration; it is absent if no retained
-/// manifest satisfies the listing bound, so a commit must use its resolver.
+/// It is absent if the history no longer reaches the read version.
 pub(super) async fn load_and_sort_new_transactions_with_location(
     dataset: &Table,
     source: TransactionReadSource,

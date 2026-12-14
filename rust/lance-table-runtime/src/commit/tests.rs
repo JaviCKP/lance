@@ -41,11 +41,12 @@ use object_store::{
     CopyOptions, GetOptions, GetResult, ListResult, MultipartUpload, ObjectMeta, ObjectStoreExt,
     PutMultipartOptions, PutOptions, PutPayload, PutResult,
 };
+use prost::Message;
 use roaring::{RoaringBitmap, RoaringTreemap};
 use uuid::Uuid;
 
 use super::{CommitHooks, CommitTransactionOptions, commit_transaction, read_transaction_file};
-use crate::test_util::{test_commit_table, write_file};
+use crate::test_util::{test_commit_table, test_commit_table_at_uri, write_file};
 use crate::{CommitBuilder, CommitIndexHook, Table};
 
 async fn append_transaction(table: &Table, name: &str, values: &[i32]) -> Transaction {
@@ -392,6 +393,7 @@ fn assert_conflict_log(log: &(log::Level, String), level: log::Level, prefix: &s
 struct PagedManifestStore {
     inner: Arc<dyn object_store::ObjectStore>,
     pages: Arc<AtomicU32>,
+    manifest_reads: AtomicU32,
 }
 
 impl Display for PagedManifestStore {
@@ -424,6 +426,9 @@ impl object_store::ObjectStore for PagedManifestStore {
         location: &Path,
         options: GetOptions,
     ) -> object_store::Result<GetResult> {
+        if location.extension() == Some("manifest") {
+            self.manifest_reads.fetch_add(1, Ordering::Relaxed);
+        }
         self.inner.get_opts(location, options).await
     }
 
@@ -505,11 +510,14 @@ async fn standalone_v1_commit_lists_history_once(
     let mut table = v1_manifest_history().await;
     let pages = Arc::new(AtomicU32::new(0));
     let store = Arc::make_mut(&mut table.state.object_store);
-    store.inner = Arc::new(PagedManifestStore {
+    let paged = Arc::new(PagedManifestStore {
         inner: store.inner.clone(),
         pages: pages.clone(),
+        manifest_reads: AtomicU32::new(0),
     });
+    store.inner = paged.clone();
     let table = table.checkout_version(read_version).await.unwrap();
+    paged.manifest_reads.store(0, Ordering::Relaxed);
     let transaction = append_transaction(&table, "staged.lance", &[9]).await;
     let build_config = ManifestBuildConfig::default();
     let commit_config = CommitConfig::default();
@@ -532,11 +540,39 @@ async fn standalone_v1_commit_lists_history_once(
     assert_eq!(manifest.version, 6);
     assert_eq!(manifest.fragments.len(), 7);
     assert_eq!(location.naming_scheme, ManifestNamingScheme::V1);
+    // Numbered V1 checkout lacks an ETag. Read the head once, either to
+    // verify the current table or as part of catching up from version 4.
+    assert_eq!(paged.manifest_reads.load(Ordering::Relaxed), 1);
     assert_eq!(
         pages.load(Ordering::Relaxed),
         3,
         "five V1 manifests need one scan of three pages"
     );
+}
+
+#[rstest::rstest]
+#[case::unchanged(true, 0)]
+#[case::missing_etag(false, 1)]
+#[tokio::test]
+async fn v2_commit_reuses_listed_generation(#[case] has_etag: bool, #[case] expected_reads: u32) {
+    let mut table = test_commit_table(2, 1).await;
+    if !has_etag {
+        table.state.manifest_location.e_tag = None;
+    }
+    let store = Arc::make_mut(&mut table.state.object_store);
+    let paged = Arc::new(PagedManifestStore {
+        inner: store.inner.clone(),
+        pages: Arc::default(),
+        manifest_reads: AtomicU32::new(0),
+    });
+    store.inner = paged.clone();
+    let transaction = append_transaction(&table, "staged.lance", &[2]).await;
+    CommitBuilder::new(Arc::new(table))
+        .execute(transaction)
+        .await
+        .unwrap();
+    assert_eq!(paged.pages.load(Ordering::Relaxed), 1);
+    assert_eq!(paged.manifest_reads.load(Ordering::Relaxed), expected_reads);
 }
 
 #[rstest::rstest]
@@ -630,6 +666,83 @@ async fn standalone_strict_overwrite_after_migration_with_pruned_history() {
             .await
             .unwrap()
     );
+}
+
+enum StaleWrite {
+    Append,
+    Serialized,
+    Conditional,
+    StrictOverwrite,
+    Detached,
+}
+
+#[rstest::rstest]
+#[case::same_version(1, 1, StaleWrite::Append)]
+#[case::serialized_manifest(1, 1, StaleWrite::Serialized)]
+#[case::rollback(2, 1, StaleWrite::Append)]
+#[case::rebase(1, 2, StaleWrite::Append)]
+#[case::conditional(1, 1, StaleWrite::Conditional)]
+#[case::strict_overwrite(1, 1, StaleWrite::StrictOverwrite)]
+#[case::detached(1, 1, StaleWrite::Detached)]
+#[tokio::test]
+async fn stale_writer_cannot_commit_to_recreated_table(
+    #[case] read_version: u64,
+    #[case] replacement_version: u64,
+    #[case] write: StaleWrite,
+) {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("table");
+    let create = async |version| {
+        let mut table = test_commit_table_at_uri(path.to_str().unwrap(), 2, 1).await;
+        for _ in 1..version {
+            let txn = append_transaction(&table, "second.lance", &[2]).await;
+            table = CommitBuilder::new(Arc::new(table))
+                .execute(txn)
+                .await
+                .unwrap();
+        }
+        table
+    };
+    let stale = Arc::new(create(read_version).await);
+    let mut transaction = append_transaction(&stale, "staged.lance", &[3]).await;
+    std::fs::rename(&path, root.path().join("old")).unwrap();
+    let replacement = create(replacement_version).await;
+    assert_ne!(stale.manifest.table_uuid, replacement.manifest.table_uuid);
+    let builder = CommitBuilder::new(stale.clone());
+    let builder = match write {
+        StaleWrite::Append => builder,
+        StaleWrite::Serialized => {
+            let bytes = lance_table::format::pb::Manifest::from(stale.manifest()).encode_to_vec();
+            let transferred = crate::TableBuilder::from_uri(stale.uri())
+                .with_serialized_manifest(&bytes)
+                .unwrap()
+                .load()
+                .await
+                .unwrap();
+            assert_eq!(
+                transferred.manifest_location().e_tag,
+                replacement.manifest_location().e_tag
+            );
+            CommitBuilder::new(Arc::new(transferred))
+        }
+        StaleWrite::Conditional => builder.with_expected_latest_version(read_version),
+        StaleWrite::StrictOverwrite => {
+            transaction.operation = Operation::Overwrite {
+                schema: stale.schema().clone(),
+                fragments: stale.manifest.fragments.as_ref().clone(),
+                config_upsert_values: None,
+                initial_bases: None,
+            };
+            builder.with_max_retries(0)
+        }
+        StaleWrite::Detached => builder.with_detached(true),
+    };
+    let error = builder.execute(transaction).await.unwrap_err();
+    assert!(matches!(error, Error::RefConflict { .. }), "{error}");
+    assert!(error.to_string().contains("table identity"), "{error}");
+    let current = Table::open(path.to_str().unwrap()).await.unwrap();
+    assert_eq!(current.version_id(), replacement_version);
+    assert_eq!(current.manifest.table_uuid, replacement.manifest.table_uuid);
 }
 
 #[tokio::test]

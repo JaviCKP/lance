@@ -105,7 +105,7 @@ pub struct TableState {
     pub(crate) catch_up_snapshot: Option<Arc<CatchUpSnapshot>>,
     pub(crate) loaded_index_metadata: Arc<Mutex<Option<SnapshotIndexMetadata>>>,
     row_visibility_fingerprint: Arc<OnceLock<String>>,
-    is_manifest_view: bool,
+    pub(crate) is_manifest_view: bool,
     pub(crate) session: Arc<TableSession>,
     pub(crate) index_cache: LanceCache,
     // Keep the incarnation opened by this handle; the name may later be reused.
@@ -395,12 +395,17 @@ impl<'a> TableView<'a> {
         Ok(self.with_manifest_view(manifest))
     }
 
-    fn already_checked_out(&self, location: &ManifestLocation, branch_name: Option<&str>) -> bool {
+    pub(crate) fn already_checked_out(
+        &self,
+        location: &ManifestLocation,
+        branch_name: Option<&str>,
+    ) -> bool {
         // The ETag is an opaque object-generation token, not a content hash.
         // Comparing the token still prevents reusing this Dataset's manifest
         // after the physical object was replaced, for example by a recent
         // drop/recreate at the same URI and version.
-        self.manifest.branch.as_deref() == branch_name
+        !self.state.is_manifest_view
+            && self.manifest.branch.as_deref() == branch_name
             && self.manifest.version == location.version
             && self.state.manifest_location.naming_scheme == location.naming_scheme
             && location.e_tag.as_ref().is_some_and(|e_tag| {

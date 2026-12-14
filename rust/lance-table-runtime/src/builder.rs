@@ -801,6 +801,7 @@ impl TableBuilder {
         allow_external_blob_outside_bases: bool,
     ) -> Result<Table> {
         let pre_open_index_cache_epoch = session.index_cache().clear_epoch();
+        let supplied_manifest = manifest.is_some();
         let (manifest, location, prefetched_indices) = if let Some(mut manifest) = manifest {
             ensure_can_read_manifest(&manifest)?;
             check_manifest_storage_version(&mut manifest)?;
@@ -873,7 +874,7 @@ impl TableBuilder {
             (manifest, manifest_location, prefetched_indices)
         };
 
-        let table = Table::checkout_manifest_with_read_options(
+        let mut table = Table::checkout_manifest_with_read_options(
             object_store,
             base_path,
             table_uri,
@@ -887,6 +888,9 @@ impl TableBuilder {
             allow_external_blob_outside_bases,
         )
         .await?;
+        // The resolved ETag describes the object at open time. It cannot
+        // authenticate bytes supplied separately, e.g. over IPC.
+        table.state.is_manifest_view = supplied_manifest;
         if let Some(indices) = prefetched_indices {
             table
                 .state
