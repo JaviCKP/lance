@@ -19,6 +19,7 @@ use lance_core::utils::address::RowAddress;
 use lance_core::{Error, datatypes::Schema};
 use lance_file::version::ConcreteFileVersion;
 use lance_io::object_store::ObjectStore;
+use lance_table::feature_flags::FLAG_TABLE_UUID;
 use lance_table::format::{
     DETACHED_VERSION_MASK, DeletionFile, DeletionFileType, Fragment, IndexFile, IndexMetadata,
     Manifest, ManifestBuildConfig,
@@ -210,6 +211,7 @@ async fn test_catch_up_isolates_stores_with_matching_manifest_etags(
 enum InjectedConflict {
     BeforeWrite,
     AfterWrite,
+    MissingTableUuid,
     AfterWriteWithoutVerification,
     /// Report a write error and hide the manifest from verification to model
     /// a storage write that has yet to become visible.
@@ -295,6 +297,9 @@ impl CommitHandler for ConflictHandler {
         let inject_conflict = self.attempts.fetch_add(1, Ordering::Relaxed) < self.conflicts;
         if inject_conflict && matches!(self.conflict, InjectedConflict::BeforeWrite) {
             return Err(CommitError::CommitConflict);
+        }
+        if inject_conflict && matches!(self.conflict, InjectedConflict::MissingTableUuid) {
+            manifest.table_uuid = None;
         }
         let location = ConditionalPutCommitHandler
             .commit(
@@ -721,33 +726,41 @@ async fn stale_writer_cannot_commit_to_recreated_table(
 }
 
 #[rstest::rstest]
-#[case::wrong_version(2, None)]
-#[case::wrong_branch(1, Some("other"))]
+#[case::wrong_version(|_: &mut Manifest, head: &mut Manifest| head.version = 2)]
+#[case::wrong_branch(|_: &mut Manifest, head: &mut Manifest| head.branch = Some("other".into()))]
+#[case::uuid_removed(|_: &mut Manifest, head: &mut Manifest| head.table_uuid = None)]
+#[case::uuid_added(|base: &mut Manifest, _: &mut Manifest| base.table_uuid = None)]
 #[tokio::test]
 async fn conditional_commit_checks_rewritten_manifest(
-    #[case] version: u64,
-    #[case] branch: Option<&str>,
+    #[case] change: fn(&mut Manifest, &mut Manifest),
 ) {
-    let table = test_commit_table(2, 1).await;
+    let mut table = test_commit_table(2, 1).await;
     let transaction = append_transaction(&table, "staged.lance", &[2]).await;
-    let mut rewritten = table.manifest.as_ref().clone();
-    rewritten.version = version;
-    rewritten.branch = branch.map(str::to_owned);
-    write_manifest_file_to_path(
-        &table.state.object_store,
-        &mut rewritten,
-        None,
-        &table.manifest_location().path,
-        None,
-    )
-    .await
-    .unwrap();
+    let base = Arc::make_mut(&mut table.manifest);
+    let mut head = base.clone();
+    change(base, &mut head);
+    let identity_changed = base.table_uuid != head.table_uuid;
+    for manifest in [base, &mut head] {
+        if manifest.table_uuid.is_none() {
+            manifest.writer_feature_flags &= !FLAG_TABLE_UUID;
+        }
+    }
+    let store = &table.state.object_store;
+    let path = &table.manifest_location().path;
+    write_manifest_file_to_path(store, &mut head, None, path, None)
+        .await
+        .unwrap();
     let error = CommitBuilder::new(Arc::new(table))
         .with_expected_latest_version(1)
         .execute(transaction)
         .await
         .unwrap_err();
-    assert!(matches!(error, Error::CorruptFile { .. }), "{error}");
+    if identity_changed {
+        assert!(matches!(error, Error::RefConflict { .. }), "{error}");
+        assert!(error.to_string().contains("table_uuid"), "{error}");
+    } else {
+        assert!(matches!(error, Error::CorruptFile { .. }), "{error}");
+    }
 }
 
 #[tokio::test]

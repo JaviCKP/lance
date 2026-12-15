@@ -1514,17 +1514,6 @@ mod tests {
     use lance_table::transaction::RewrittenIndex;
     use lance_table::transaction::action::{CompositeOperation, UserStep};
     use roaring::RoaringBitmap;
-
-    #[test]
-    fn commit_rejects_a_change_in_uuid_presence() {
-        let legacy = Manifest::try_from(pb::Manifest::default()).unwrap();
-        let mut identified = legacy.clone();
-        identified.table_uuid = Some(Uuid::new_v4());
-        assert!(ensure_same_table(&legacy, &legacy).is_ok());
-        assert!(ensure_same_table(&legacy, &identified).is_err());
-        assert!(ensure_same_table(&identified, &legacy).is_err());
-    }
-
     fn test_index_metadata(uuid: Uuid, base_id: Option<u32>) -> IndexMetadata {
         IndexMetadata {
             uuid,

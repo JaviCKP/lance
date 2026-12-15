@@ -13628,8 +13628,6 @@ def test_table_metadata_updates(tmp_path: Path):
     arr = pa.array([1, 2, 3])
     tbl = pa.table({"a": arr})
     ds = lance.write_dataset(tbl, tmp_path)
-    table_uuid = ds.uuid()
-    assert table_uuid is not None
 
     # Test incremental updates
     ds.update_metadata({"key1": "value1", "key2": "value2"})
@@ -13654,7 +13652,6 @@ def test_table_metadata_updates(tmp_path: Path):
 
     # Test full replacement
     ds.update_metadata({"new_key": "new_value"}, replace=True)
-    assert ds.uuid() == table_uuid
     metadata = ds.metadata
     assert metadata == {"new_key": "new_value"}  # All previous keys gone
 

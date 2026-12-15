@@ -422,14 +422,11 @@ async fn local_initial_reports_durability_error_without_reclaiming() {
     );
 }
 
-#[derive(Debug, Clone, Copy)]
-enum PublishThenConflict {
-    AlternateScheme,
-    MissingTableUuid,
-}
+#[derive(Debug)]
+struct AlternateSchemeThenConflict;
 
 #[lance_derive::async_trait]
-impl CommitHandler for PublishThenConflict {
+impl CommitHandler for AlternateSchemeThenConflict {
     fn is_manifest_write_once(&self) -> bool {
         true
     }
@@ -441,14 +438,10 @@ impl CommitHandler for PublishThenConflict {
         base_path: &Path,
         store: &ObjectStore,
         writer: ManifestWriter,
-        mut scheme: ManifestNamingScheme,
+        scheme: ManifestNamingScheme,
         transaction: Option<lance_table::format::Transaction>,
     ) -> Result<ManifestLocation, CommitError> {
         assert_eq!(scheme, ManifestNamingScheme::V2);
-        match self {
-            Self::AlternateScheme => scheme = ManifestNamingScheme::V1,
-            Self::MissingTableUuid => manifest.table_uuid = None,
-        }
         ConditionalPutCommitHandler
             .commit(
                 manifest,
@@ -456,7 +449,7 @@ impl CommitHandler for PublishThenConflict {
                 base_path,
                 store,
                 writer,
-                scheme,
+                ManifestNamingScheme::V1,
                 transaction,
             )
             .await?;
@@ -465,17 +458,21 @@ impl CommitHandler for PublishThenConflict {
 }
 
 #[rstest::rstest]
-#[case::alternate_scheme(PublishThenConflict::AlternateScheme)]
-#[case::missing_table_uuid(PublishThenConflict::MissingTableUuid)]
+#[case::alternate_scheme(Arc::new(AlternateSchemeThenConflict), false)]
+#[case::missing_table_uuid(Arc::new(ConflictHandler {
+    conflict: InjectedConflict::MissingTableUuid,
+    ..Default::default()
+}), true)]
 #[tokio::test]
 async fn local_initial_custom_conflict_keeps_the_published_files(
-    #[case] handler: PublishThenConflict,
+    #[case] handler: Arc<dyn CommitHandler>,
+    #[case] missing_uuid: bool,
 ) {
     let directory = tempfile::tempdir().unwrap();
     let uri = directory.path().to_str().unwrap();
     let error = InsertBuilder::new(uri)
         .with_params(&WriteParams {
-            commit_handler: Some(Arc::new(handler)),
+            commit_handler: Some(handler),
             enable_v2_manifest_paths: true,
             ..Default::default()
         })
@@ -483,12 +480,12 @@ async fn local_initial_custom_conflict_keeps_the_published_files(
         .await
         .unwrap_err();
     assert!(error.is_commit_status_unknown(), "{error}");
-    if matches!(handler, PublishThenConflict::AlternateScheme) {
-        let reopened = read_winner(uri, 1, &[11]).await;
-        assert!(reopened.read_transaction().await.unwrap().is_some());
-    } else {
+    if missing_uuid {
         let error = Table::open(uri).await.unwrap_err();
         assert!(error.to_string().contains("table_uuid"), "{error}");
+    } else {
+        let reopened = read_winner(uri, 1, &[11]).await;
+        assert!(reopened.read_transaction().await.unwrap().is_some());
     }
     assert_eq!(attached_manifest_count(directory.path()), 1);
     assert_eq!(
