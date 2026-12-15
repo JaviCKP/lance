@@ -393,7 +393,6 @@ fn assert_conflict_log(log: &(log::Level, String), level: log::Level, prefix: &s
 struct PagedManifestStore {
     inner: Arc<dyn object_store::ObjectStore>,
     pages: Arc<AtomicU32>,
-    manifest_reads: AtomicU32,
 }
 
 impl Display for PagedManifestStore {
@@ -426,9 +425,6 @@ impl object_store::ObjectStore for PagedManifestStore {
         location: &Path,
         options: GetOptions,
     ) -> object_store::Result<GetResult> {
-        if location.extension() == Some("manifest") {
-            self.manifest_reads.fetch_add(1, Ordering::Relaxed);
-        }
         self.inner.get_opts(location, options).await
     }
 
@@ -510,15 +506,14 @@ async fn standalone_v1_commit_lists_history_once(
     let mut table = v1_manifest_history().await;
     let pages = Arc::new(AtomicU32::new(0));
     let store = Arc::make_mut(&mut table.state.object_store);
-    let paged = Arc::new(PagedManifestStore {
+    store.inner = Arc::new(PagedManifestStore {
         inner: store.inner.clone(),
         pages: pages.clone(),
-        manifest_reads: AtomicU32::new(0),
     });
-    store.inner = paged.clone();
     let table = table.checkout_version(read_version).await.unwrap();
-    paged.manifest_reads.store(0, Ordering::Relaxed);
     let transaction = append_transaction(&table, "staged.lance", &[9]).await;
+    let store = &table.state.object_store;
+    store.io_stats_incremental();
     let build_config = ManifestBuildConfig::default();
     let commit_config = CommitConfig::default();
     let mut options =
@@ -541,10 +536,8 @@ async fn standalone_v1_commit_lists_history_once(
     assert_eq!(manifest.fragments.len(), 7);
     assert_eq!(location.naming_scheme, ManifestNamingScheme::V1);
     // Numbered V1 checkout lacks an ETag. Only catch-up needs a manifest read.
-    assert_eq!(
-        paged.manifest_reads.load(Ordering::Relaxed),
-        u32::from(read_version < 5)
-    );
+    let stats = store.io_stats_incremental();
+    lance_io::assert_io_eq!(stats, read_iops, 1 + u64::from(read_version < 5));
     assert_eq!(
         pages.load(Ordering::Relaxed),
         3,
@@ -560,26 +553,23 @@ async fn standalone_v1_commit_lists_history_once(
 #[tokio::test]
 async fn v2_commit_reuses_listed_generation(
     #[case] override_etag: Option<Option<&str>>,
-    #[case] expected_reads: u32,
+    #[case] expected_reads: u64,
 ) {
     let mut table = test_commit_table(2, 1).await;
     if let Some(etag) = override_etag {
         table.state.manifest_location.e_tag = etag.map(str::to_owned);
     }
-    let store = Arc::make_mut(&mut table.state.object_store);
-    let paged = Arc::new(PagedManifestStore {
-        inner: store.inner.clone(),
-        pages: Arc::default(),
-        manifest_reads: AtomicU32::new(0),
-    });
-    store.inner = paged.clone();
     let transaction = append_transaction(&table, "staged.lance", &[2]).await;
+    let store = table.state.object_store.clone();
+    store.io_stats_incremental();
     CommitBuilder::new(Arc::new(table))
         .execute(transaction)
         .await
         .unwrap();
-    assert_eq!(paged.pages.load(Ordering::Relaxed), 1);
-    assert_eq!(paged.manifest_reads.load(Ordering::Relaxed), expected_reads);
+    let stats = store.io_stats_incremental();
+    let lists = stats.requests.iter().filter(|r| r.method == "list").count();
+    assert_eq!(lists, 1);
+    lance_io::assert_io_eq!(stats, read_iops, 1 + expected_reads);
 }
 
 #[rstest::rstest]
@@ -694,10 +684,10 @@ async fn stale_writer_cannot_commit_to_recreated_table(
         ..Default::default()
     };
     let create = async |version, params: &WriteParams| {
-        let insert = || InsertBuilder::new("memory://").with_params(params);
-        let mut table = insert().execute(vec![initial_batch(1)]).await.unwrap();
+        let insert = InsertBuilder::new("memory://").with_params(params);
+        let mut table = insert.execute(vec![initial_batch(1)]).await.unwrap();
         if version == 2 {
-            table = insert().execute(vec![initial_batch(2)]).await.unwrap();
+            table = insert.execute(vec![initial_batch(2)]).await.unwrap();
         }
         table
     };

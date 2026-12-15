@@ -976,6 +976,7 @@ async fn test_shallow_clone_base_artifacts_use_base_object_store() {
         .unwrap();
     source.delete("id < 4").await.unwrap();
     let cloned = tag_and_shallow_clone(&mut source, &clone_uri).await;
+    let clone_uuid = cloned.uuid().unwrap();
     let base = cloned
         .manifest()
         .base_paths
@@ -996,6 +997,7 @@ async fn test_shallow_clone_base_artifacts_use_base_object_store() {
         .load()
         .await
         .unwrap();
+    assert_eq!(cloned.uuid(), Some(clone_uuid));
 
     let fragment = cloned
         .get_fragments()

@@ -441,17 +441,14 @@ impl CommitHandler for PublishThenConflict {
         base_path: &Path,
         store: &ObjectStore,
         writer: ManifestWriter,
-        scheme: ManifestNamingScheme,
+        mut scheme: ManifestNamingScheme,
         transaction: Option<lance_table::format::Transaction>,
     ) -> Result<ManifestLocation, CommitError> {
         assert_eq!(scheme, ManifestNamingScheme::V2);
-        let scheme = match self {
-            Self::AlternateScheme => ManifestNamingScheme::V1,
-            Self::MissingTableUuid => {
-                manifest.table_uuid = None;
-                scheme
-            }
-        };
+        match self {
+            Self::AlternateScheme => scheme = ManifestNamingScheme::V1,
+            Self::MissingTableUuid => manifest.table_uuid = None,
+        }
         ConditionalPutCommitHandler
             .commit(
                 manifest,

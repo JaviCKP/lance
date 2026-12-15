@@ -2458,12 +2458,6 @@ async fn test_create_branch_and_shallow_clone_from_other_branch() {
         .await
         .unwrap();
     assert_ne!(cloned_ds.uuid().unwrap(), table_uuid);
-    let reopened = DatasetBuilder::from_uri(&clone_uri)
-        .with_base_store_params(&test_uri, Default::default())
-        .load()
-        .await
-        .unwrap();
-    assert_eq!(reopened.uuid(), cloned_ds.uuid());
     assert_eq!(
         cloned_ds.count_rows(None).await.unwrap(),
         80,

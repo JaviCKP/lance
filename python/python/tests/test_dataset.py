@@ -10092,14 +10092,10 @@ def test_scan_batches_tags_deleted_rows(tmp_path, stable_row_ids, with_row_addre
     ] == [0, 1, 2, 0, 1]
 
 
-def test_legacy_table_uuid():
-    fixture = Path(__file__).resolve().parents[3] / "test_data/v0.7.5/with_deletions"
-    assert lance.dataset(fixture).uuid() is None
-
-
 def test_scan_batches_tags_legacy_deleted_rows(tmp_path):
     fixture = Path(__file__).resolve().parents[3] / "test_data/v0.7.5/with_deletions"
     ds = lance.dataset(shutil.copytree(fixture, tmp_path / "ds"))
+    assert ds.uuid() is None
     scanner = ds.scanner(
         with_row_id=True,
         with_row_address=True,

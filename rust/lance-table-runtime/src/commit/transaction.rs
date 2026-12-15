@@ -602,23 +602,19 @@ async fn validate_commit_location(
     object_store: &ObjectStore,
     location: &ManifestLocation,
 ) -> Result<()> {
-    if !is_detached_version(dataset.version_id()) && location.version < dataset.version_id() {
-        return Err(Error::RefConflict {
-            message: format!(
-                "Cannot verify table identity: latest version {} precedes read version {}",
-                location.version,
-                dataset.version_id()
-            ),
-        });
-    }
     let base = dataset.manifest_location();
-    // The only supported in-place migration is V1 to V2.
-    if base.naming_scheme == ManifestNamingScheme::V2
-        && location.naming_scheme == ManifestNamingScheme::V1
-    {
+    // Both the attached version and the V1 to V2 migration are monotonic.
+    let version_regressed =
+        !is_detached_version(dataset.version_id()) && location.version < dataset.version_id();
+    let scheme_regressed = base.naming_scheme == ManifestNamingScheme::V2
+        && location.naming_scheme == ManifestNamingScheme::V1;
+    if version_regressed || scheme_regressed {
         return Err(Error::RefConflict {
             message: format!(
-                "Cannot verify table identity: manifest naming changed from V2 to V1 at version {}",
+                "Cannot verify table identity: manifest regressed from {:?} version {} to {:?} version {}",
+                base.naming_scheme,
+                dataset.version_id(),
+                location.naming_scheme,
                 location.version
             ),
         });
@@ -1053,7 +1049,7 @@ async fn commit_transaction_inner(
             )
             .await?;
             dataset = loaded_dataset;
-            latest_location = location;
+            latest_location = location.filter(|_| reuse_read_location);
 
             if matches!(
                 submitted_transaction.operation,
@@ -1083,20 +1079,22 @@ async fn commit_transaction_inner(
             ensure_can_write_manifest(&dataset.manifest)?;
         }
 
-        // Migration can rename manifests without advancing the version. Only
-        // catch-up may have used a different handler or store from publication.
+        // Migration can rename manifests without advancing the version, leaving
+        // idle writers' cached V1 locations stale. Reuse catch-up's authoritative
+        // location when possible. Strict overwrites skip catch-up and must look
+        // up the latest location, since their historical manifest may be pruned.
+        // Keep an observed V2 scheme across retries: migration is one-way.
         if manifest_naming_scheme == ManifestNamingScheme::V1 {
-            manifest_naming_scheme =
-                match latest_location.filter(|_| conditional_commit || reuse_read_location) {
-                    Some(location) => location.naming_scheme,
-                    None => {
-                        let location = commit_handler
-                            .resolve_latest_location(&dataset.state.base, object_store)
-                            .await?;
-                        validate_commit_location(&dataset, object_store, &location).await?;
-                        location.naming_scheme
-                    }
-                };
+            manifest_naming_scheme = match latest_location {
+                Some(location) => location.naming_scheme,
+                None => {
+                    let location = commit_handler
+                        .resolve_latest_location(&dataset.state.base, object_store)
+                        .await?;
+                    validate_commit_location(&dataset, object_store, &location).await?;
+                    location.naming_scheme
+                }
+            };
         }
         let attempt_start = Instant::now();
         let retry_start = *retry_start.get_or_insert(attempt_start);
