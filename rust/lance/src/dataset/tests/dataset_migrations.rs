@@ -59,7 +59,6 @@ async fn test_v0_7_5_migration() {
 
     // Assert num rows, deletions, and physical rows are all correct.
     let dataset = Dataset::open(&test_uri).await.unwrap();
-    assert_eq!(dataset.uuid(), None);
     // A v0.7.5 deletion file has no explicit path.
     let deletion_file = dataset.get_fragments()[0]
         .metadata()
@@ -95,7 +94,6 @@ async fn test_v0_7_5_migration() {
     let dataset = Dataset::write(batches, &test_uri, Some(write_params))
         .await
         .unwrap();
-    assert_eq!(dataset.uuid(), None);
 
     // Assert num rows, deletions, and physical rows are all correct.
     assert_eq!(dataset.count_rows(None).await.unwrap(), 95);
@@ -411,8 +409,6 @@ async fn test_deep_clone_repairs_legacy_schema_without_activation() {
         .deep_clone(clone_uri.as_str(), source.version().version, None)
         .await
         .unwrap();
-    assert_eq!(source.uuid(), None);
-    assert!(cloned.uuid().is_some());
 
     cloned.delete("false").await.unwrap();
     cloned.validate().await.unwrap();
@@ -1188,19 +1184,26 @@ async fn test_non_reusable_field_id_restore_boundary_and_high_water_mark() {
 }
 
 #[tokio::test]
-async fn legacy_table_uuid_on_branch_and_shallow_clone() {
-    let source = copy_test_data_to_tmp("v14.0.3/unicode_tags/tags.lance").unwrap();
-    let mut dataset = Dataset::open(&source.path_str()).await.unwrap();
+async fn test_legacy_dataset_uuid() -> Result<()> {
+    let source = copy_test_data_to_tmp("v14.0.3/unicode_tags/tags.lance")?;
+    let mut dataset = Dataset::open(&source.path_str()).await?;
+    assert_eq!(dataset.uuid(), None);
+
+    let batch = record_batch!(("id", Int64, [2]))?;
+    let schema = batch.schema();
+    let rows = RecordBatchIterator::new([Ok(batch)], schema);
+    dataset.append(rows, None).await?;
+    assert_eq!(dataset.uuid(), None);
     let version = dataset.version_id();
-    let branch = dataset.create_branch("dev", version, None).await.unwrap();
+    let branch = dataset.create_branch("dev", version, None).await?;
     assert_eq!(branch.uuid(), None);
 
-    let clone_uri = TempStrDir::default();
-    let cloned = dataset
-        .shallow_clone(clone_uri.as_str(), version, None)
-        .await
-        .unwrap();
-    assert!(cloned.uuid().is_some());
+    let shallow_uri = TempStrDir::default();
+    let deep_uri = TempStrDir::default();
+    let shallow = dataset.shallow_clone(&shallow_uri, version, None).await?;
+    let deep = dataset.deep_clone(&deep_uri, version, None).await?;
+    assert_ne!(shallow.uuid().unwrap(), deep.uuid().unwrap());
+    Ok(())
 }
 
 #[tokio::test]

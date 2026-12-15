@@ -645,13 +645,11 @@ def test_schema_metadata(tmp_path: Path):
 
 
 def test_get_version(tmp_path: Path):
-    table_uuid = lance.write_dataset(pa.table({"a": range(10)}), tmp_path).uuid()
-    assert isinstance(table_uuid, uuid.UUID)
+    lance.write_dataset(pa.table({"a": range(10)}), tmp_path)
     lance.write_dataset(pa.table({"a": range(5)}), tmp_path, mode="append")
     dataset = lance.dataset(tmp_path)
     dataset.delete("a < 3")
 
-    assert dataset.uuid() == table_uuid
     info = dataset.get_version()
     assert info == dataset.versions()[-1]
     assert info["version"] == dataset.version
@@ -9290,7 +9288,7 @@ def test_mixed_version_mutations_preserve_data(tmp_path: Path, versions, mode):
         data.slice(0, 4), uri, max_rows_per_file=2, data_storage_version=versions[0]
     )
     table_uuid = dataset.uuid()
-    assert table_uuid is not None
+    assert isinstance(table_uuid, uuid.UUID)
     _assert_mixed_version_reads(lance.dataset(uri), data.slice(0, 4))
     dataset = lance.write_dataset(
         data.slice(4),

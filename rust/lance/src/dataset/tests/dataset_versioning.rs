@@ -1082,6 +1082,8 @@ async fn test_copy_of_emptied_table_keeps_stable_row_ids(#[case] copy: CopyKind)
         CopyKind::DeepClone => Dataset::open(&copy_uri).await.unwrap(),
     };
     let mut copied = open_copy().await;
+    let same_uuid = copied.uuid().unwrap() == source.uuid().unwrap();
+    assert_eq!(same_uuid, matches!(copy, CopyKind::Branch));
     assert!(copied.manifest.fragments.is_empty());
     assert!(
         copied.manifest.uses_stable_row_ids(),
@@ -1391,7 +1393,6 @@ async fn test_attached_commit_from_detached_version_is_rejected(#[case] write: W
 
     // A detached commit on top of the detached version is still allowed.
     let restacked = commit_detached_append(&staged, 15..20).await;
-    assert_eq!(restacked.uuid(), source.uuid());
     assert_eq!(restacked.count_rows(None).await.unwrap(), 20);
 }
 
@@ -2435,7 +2436,6 @@ async fn test_create_branch_and_shallow_clone_from_other_branch() {
     // dev: forked at v1, appended 30 rows -> dev v2 has 80 rows.
     let mut dev_ds = main_ds.create_branch("dev", 1, None).await.unwrap();
     dev_ds.append(gen_rows(1000, 30), None).await.unwrap();
-    assert_eq!(dev_ds.uuid(), Some(table_uuid));
     // Diverge main to the same version number with a different row count.
     let mut main_ds = write(test_uri.clone(), 5000, 10, WriteMode::Append).await; // main v2: 60 rows
 
@@ -2457,7 +2457,6 @@ async fn test_create_branch_and_shallow_clone_from_other_branch() {
         .shallow_clone(&clone_uri, ("dev", 2), None)
         .await
         .unwrap();
-    assert_ne!(cloned_ds.uuid().unwrap(), table_uuid);
     assert_eq!(
         cloned_ds.count_rows(None).await.unwrap(),
         80,

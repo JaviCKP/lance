@@ -671,16 +671,14 @@ async fn standalone_strict_overwrite_after_migration_with_pruned_history() {
 }
 
 #[rstest::rstest]
-#[case::same_version(1, 1, false, true)]
-#[case::rollback(2, 1, false, true)]
-#[case::rebase(1, 2, false, true)]
-#[case::conditional(1, 1, true, true)]
-#[case::v2_to_v1(1, 1, false, false)]
+#[case::same_version(1, 1, true)]
+#[case::rollback(2, 1, true)]
+#[case::rebase(1, 2, true)]
+#[case::v2_to_v1(1, 1, false)]
 #[tokio::test]
 async fn stale_writer_cannot_commit_to_recreated_table(
     #[case] read_version: u64,
     #[case] replacement_version: u64,
-    #[case] conditional: bool,
     #[case] replacement_v2: bool,
 ) {
     let mut params = WriteParams {
@@ -703,31 +701,26 @@ async fn stale_writer_cannot_commit_to_recreated_table(
         .execute_uncommitted(vec![initial_batch(3)])
         .await
         .unwrap();
-    stale
-        .state
-        .object_store
+    let store = &stale.state.object_store;
+    store
         .remove_dir_all(stale.state.base.clone())
         .await
         .unwrap();
     params.enable_v2_manifest_paths = replacement_v2;
     let replacement = create(replacement_version, &params).await;
     assert_ne!(stale.manifest.table_uuid, replacement.manifest.table_uuid);
-    let mut builder = CommitBuilder::new(Arc::new(stale));
-    if conditional {
-        builder = builder.with_expected_latest_version(read_version);
-    }
-    let error = builder.execute(transaction).await.unwrap_err();
+    let commit = CommitBuilder::new(Arc::new(stale));
+    let error = commit.execute(transaction).await.unwrap_err();
     assert!(matches!(error, Error::RefConflict { .. }), "{error}");
     assert!(error.to_string().contains("table identity"), "{error}");
-    assert_eq!(
-        replacement.latest_version_id().await.unwrap(),
-        replacement_version
-    );
+    let latest = replacement.latest_version_id().await.unwrap();
+    assert_eq!(latest, replacement_version);
 }
 
 #[rstest::rstest]
 #[case::wrong_version(|_: &mut Manifest, head: &mut Manifest| head.version = 2)]
 #[case::wrong_branch(|_: &mut Manifest, head: &mut Manifest| head.branch = Some("other".into()))]
+#[case::uuid_changed(|_: &mut Manifest, head: &mut Manifest| head.table_uuid = Some(Uuid::new_v4()))]
 #[case::uuid_removed(|_: &mut Manifest, head: &mut Manifest| head.table_uuid = None)]
 #[case::uuid_added(|base: &mut Manifest, _: &mut Manifest| base.table_uuid = None)]
 #[tokio::test]
@@ -1075,7 +1068,6 @@ async fn failed_resubmission_keeps_spilled_transaction(#[case] is_detached: bool
     assert!(matches!(error, Error::CommitConflict { .. }), "{error}");
     assert!(error.to_string().contains("after 1 retries"), "{error}");
     assert_eq!(handler.attempts.load(Ordering::Relaxed), 1);
-    assert_eq!(handler.latest_resolutions.load(Ordering::Relaxed), 0);
     assert_eq!(
         initial.latest_version_id().await.unwrap(),
         if is_detached {

@@ -2780,7 +2780,6 @@ async fn test_deep_clone(
         .deep_clone(cloned_uri, "tag", Some(store_params.clone()))
         .await
         .unwrap();
-    assert_ne!(cloned_dataset.uuid().unwrap(), branch.uuid().unwrap());
 
     // Validate target dataset rows
     let batches = cloned_dataset
