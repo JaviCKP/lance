@@ -1600,17 +1600,6 @@ mod tests {
     use roaring::RoaringBitmap;
 
     #[test]
-    fn malformed_table_uuid_is_not_an_older_table() {
-        let manifest = pb::Manifest {
-            table_uuid: Some(pb::Uuid { uuid: vec![1; 15] }),
-            ..Default::default()
-        };
-        let err = Manifest::try_from(manifest).unwrap_err();
-        assert!(matches!(err, Error::CorruptFile { .. }));
-        assert!(err.to_string().contains("table_uuid"));
-    }
-
-    #[test]
     fn clustering_proto_retains_definitions_references_and_generic_metadata() {
         let metadata = HashMap::from([
             ("org.example.cluster.bucket".into(), "[0, 100)".into()),

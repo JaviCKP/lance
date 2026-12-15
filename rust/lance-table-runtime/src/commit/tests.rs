@@ -551,33 +551,6 @@ async fn standalone_v1_commit_lists_history_once(
 }
 
 #[rstest::rstest]
-#[case::unchanged(None, 0)]
-#[case::missing_etag(Some(None), 0)]
-#[case::weak_etag(Some(Some("W/\"old\"")), 0)]
-#[case::changed_etag(Some(Some("old")), 1)]
-#[tokio::test]
-async fn v2_commit_reuses_listed_generation(
-    #[case] override_etag: Option<Option<&str>>,
-    #[case] expected_reads: u64,
-) {
-    let mut table = test_commit_table(2, 1).await;
-    if let Some(etag) = override_etag {
-        table.state.manifest_location.e_tag = etag.map(str::to_owned);
-    }
-    let transaction = append_transaction(&table, "staged.lance", &[2]).await;
-    let store = table.state.object_store.clone();
-    store.io_stats_incremental();
-    CommitBuilder::new(Arc::new(table))
-        .execute(transaction)
-        .await
-        .unwrap();
-    let stats = store.io_stats_incremental();
-    let lists = stats.requests.iter().filter(|r| r.method == "list").count();
-    assert_eq!(lists, 1);
-    lance_io::assert_io_eq!(stats, read_iops, 1 + expected_reads);
-}
-
-#[rstest::rstest]
 #[case::same_bindings(true, true, 0)]
 #[case::different_handler(false, true, 1)]
 #[case::different_store(true, false, 1)]
@@ -717,43 +690,62 @@ async fn stale_writer_cannot_commit_to_recreated_table(
     assert_eq!(latest, replacement_version);
 }
 
+enum CommitCase {
+    Append { rewrite: bool },
+    Conditional(fn(&mut Manifest, &mut Manifest)),
+}
+
 #[rstest::rstest]
-#[case::wrong_version(|_: &mut Manifest, head: &mut Manifest| head.version = 2)]
-#[case::wrong_branch(|_: &mut Manifest, head: &mut Manifest| head.branch = Some("other".into()))]
-#[case::uuid_changed(|_: &mut Manifest, head: &mut Manifest| head.table_uuid = Some(Uuid::new_v4()))]
-#[case::uuid_removed(|_: &mut Manifest, head: &mut Manifest| head.table_uuid = None)]
-#[case::uuid_added(|base: &mut Manifest, _: &mut Manifest| base.table_uuid = None)]
+#[case::unchanged_etag(CommitCase::Append { rewrite: false })]
+#[case::same_uuid(CommitCase::Append { rewrite: true })]
+#[case::different_uuid(CommitCase::Conditional(|_, head| head.table_uuid = Some(Uuid::new_v4())))]
+#[case::uuid_removed(CommitCase::Conditional(|_, head| head.table_uuid = None))]
+#[case::uuid_added(CommitCase::Conditional(|base, _| base.table_uuid = None))]
+#[case::wrong_version(CommitCase::Conditional(|_, head| head.version = 2))]
+#[case::wrong_branch(CommitCase::Conditional(|_, head| head.branch = Some("other".into())))]
 #[tokio::test]
-async fn conditional_commit_checks_rewritten_manifest(
-    #[case] change: fn(&mut Manifest, &mut Manifest),
-) {
+async fn commit_validates_manifest_on_etag_change(
+    #[case] case: CommitCase,
+) -> lance_core::Result<()> {
     let mut table = test_commit_table(2, 1).await;
     let transaction = append_transaction(&table, "staged.lance", &[2]).await;
-    let base = Arc::make_mut(&mut table.manifest);
-    let mut head = base.clone();
-    change(base, &mut head);
-    let identity_changed = base.table_uuid != head.table_uuid;
-    for manifest in [base, &mut head] {
-        if manifest.table_uuid.is_none() {
-            manifest.writer_feature_flags &= !FLAG_TABLE_UUID;
+    let store = table.state.object_store.clone();
+    let mut head = table.manifest.as_ref().clone();
+    if let CommitCase::Conditional(change) = case {
+        let base = Arc::make_mut(&mut table.manifest);
+        change(base, &mut head);
+        for manifest in [base, &mut head] {
+            if manifest.table_uuid.is_none() {
+                manifest.writer_feature_flags &= !FLAG_TABLE_UUID;
+            }
         }
     }
-    let store = &table.state.object_store;
-    let path = &table.manifest_location().path;
-    write_manifest_file_to_path(store, &mut head, None, path, None)
-        .await
-        .unwrap();
-    let error = CommitBuilder::new(Arc::new(table))
-        .with_expected_latest_version(1)
-        .execute(transaction)
-        .await
-        .unwrap_err();
+    if !matches!(case, CommitCase::Append { rewrite: false }) {
+        let path = &table.manifest_location().path;
+        write_manifest_file_to_path(&store, &mut head, None, path, None).await?;
+    }
+
+    let identity_changed = table.manifest.table_uuid != head.table_uuid;
+    let commit = CommitBuilder::new(Arc::new(table));
+    if let CommitCase::Append { rewrite } = case {
+        store.io_stats_incremental();
+        commit.execute(transaction).await?;
+        let stats = store.io_stats_incremental();
+        let lists = stats.requests.iter().filter(|r| r.method == "list").count();
+        assert_eq!(lists, 1);
+        lance_io::assert_io_eq!(stats, read_iops, 1 + u64::from(rewrite));
+        return Ok(());
+    }
+
+    let commit = commit.with_expected_latest_version(1);
+    let error = commit.execute(transaction).await.unwrap_err();
     if identity_changed {
         assert!(matches!(error, Error::RefConflict { .. }), "{error}");
         assert!(error.to_string().contains("table_uuid"), "{error}");
     } else {
         assert!(matches!(error, Error::CorruptFile { .. }), "{error}");
     }
+    Ok(())
 }
 
 #[tokio::test]

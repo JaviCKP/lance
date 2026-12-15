@@ -76,7 +76,7 @@ class TableUuidCompatibility:
 
 
 @pytest.mark.compat
-def test_table_uuid_released_writer(venv_factory, tmp_path):
+def test_table_uuid_compatibility(venv_factory, tmp_path):
     case = TableUuidCompatibility(tmp_path / "uuid.lance")
     ds = lance.write_dataset(
         pa.table({"value": [1, 2]}), case.path, max_rows_per_file=1

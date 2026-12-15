@@ -1204,9 +1204,13 @@ mod tests {
     #[rstest::rstest]
     #[case::missing_flag(Some(Uuid::new_v4()), 0, 0)]
     #[case::missing_uuid(None, 0, FLAG_TABLE_UUID)]
-    #[case::nil(Some(Uuid::nil()), 0, FLAG_TABLE_UUID)]
+    #[case::nil_uuid(Some(Uuid::nil()), 0, FLAG_TABLE_UUID)]
     #[case::reader_flag(Some(Uuid::new_v4()), FLAG_TABLE_UUID, FLAG_TABLE_UUID)]
-    fn invalid_table_uuid(#[case] uuid: Option<Uuid>, #[case] reader: u64, #[case] writer: u64) {
+    fn test_invalid_table_uuid_flags(
+        #[case] uuid: Option<Uuid>,
+        #[case] reader: u64,
+        #[case] writer: u64,
+    ) {
         let mut manifest = empty_manifest();
         manifest.table_uuid = uuid;
         manifest.reader_feature_flags = reader;
